@@ -1,0 +1,64 @@
+/**
+ * @file ApiClient.ts
+ * @description HTTP client facade encapsulating network operations, request shaping, and error handling.
+ * 
+ * Purpose:
+ * Implements the Facade & Adapter pattern for network requests. Shields UI components and services
+ * from the low-level details of the browser `fetch` API, providing a typed, consistent interface for HTTP interactions.
+ * 
+ * How it accomplishes this:
+ * 1. Reads the configured base URL from `ConfigService`.
+ * 2. Normalizes endpoint paths and automatically attaches standard headers (`Content-Type: application/json`).
+ * 3. Handles serialization of request bodies (for `POST`, `PUT`, etc.).
+ * 4. Parses the backend's standardized JSON response envelope (`ApiResponse<T>`).
+ * 5. Translates non-2xx HTTP status codes or explicit backend failure payloads (`success: false`) into typed JavaScript errors.
+ */
+
+import { ConfigService } from './ConfigService';
+
+export interface ApiResponse<T> {
+  success: boolean;
+  data?: T;
+  error?: string;
+}
+
+export class ApiClient {
+  private readonly baseUrl: string;
+
+  constructor(configService: ConfigService = ConfigService.getInstance()) {
+    this.baseUrl = configService.apiBaseUrl;
+  }
+
+  public async get<T>(endpoint: string): Promise<T> {
+    return this.request<T>(endpoint, { method: 'GET' });
+  }
+
+  public async post<T, B = unknown>(endpoint: string, body: B): Promise<T> {
+    return this.request<T>(endpoint, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  private async request<T>(endpoint: string, options: RequestInit): Promise<T> {
+    const url = `${this.baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+    const headers = {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    };
+
+    const response = await fetch(url, { ...options, headers });
+
+    if (!response.ok) {
+      throw new Error(`HTTP error ${response.status}: ${response.statusText}`);
+    }
+
+    const payload: ApiResponse<T> = await response.json();
+
+    if (!payload.success || payload.data === undefined) {
+      throw new Error(payload.error || 'API returned an unsuccessful response');
+    }
+
+    return payload.data;
+  }
+}
