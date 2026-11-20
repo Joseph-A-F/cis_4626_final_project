@@ -81,6 +81,12 @@
         "clear": false
       },
       "detail": "Deletes node_modules and dist directories to save storage space"
+    },
+    {
+      "label": "run",
+      "type": "shell",
+      "command": "python3 run.py",
+      "problemMatcher": []
     }
   ]
 }

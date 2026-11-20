@@ -20,13 +20,31 @@ export abstract class BaseController implements IController {
   public readonly path: string;
   public readonly router: Router;
 
+  /**
+   * Initializes the base controller with a route path prefix and an Express router instance.
+   * 
+   * @param path - The base URL prefix for all routes defined in this controller (e.g. `/api/health`).
+   */
   constructor(path: string) {
     this.path = path;
     this.router = Router();
   }
 
+  /**
+   * Abstract hook method to register HTTP routes, handlers, and middleware on the controller router.
+   * Must be implemented by concrete controller subclasses.
+   */
   protected abstract initRoutes(): void;
 
+  /**
+   * Sends a standardized HTTP success response envelope.
+   * 
+   * @typeParam T - Type of the payload data.
+   * @param res - The Express response object.
+   * @param data - The payload to return under the `data` property.
+   * @param statusCode - HTTP status code (defaults to 200 OK).
+   * @returns The Express response.
+   */
   protected sendSuccess<T>(res: Response, data: T, statusCode: number = 200): Response {
     return res.status(statusCode).json({
       success: true,
@@ -34,6 +52,14 @@ export abstract class BaseController implements IController {
     });
   }
 
+  /**
+   * Sends a standardized HTTP error response envelope.
+   * 
+   * @param res - The Express response object.
+   * @param message - Descriptive error message to return under the `error` property.
+   * @param statusCode - HTTP status code (defaults to 500 Internal Server Error).
+   * @returns The Express response.
+   */
   protected sendError(res: Response, message: string, statusCode: number = 500): Response {
     return res.status(statusCode).json({
       success: false,

@@ -1,20 +1,12 @@
 /**
  * @file App.tsx
- * @description Root UI view component displaying system status and verifying end-to-end connectivity.
- * 
- * Purpose:
- * Serves as the primary user interface for the foundation setup. Confirms that the Vite + React frontend
- * is functioning and actively communicating with the Express backend server via the OOP service layer.
- * 
- * How it accomplishes this:
- * 1. Maintains local React state for backend health data, loading indicator, and error messages.
- * 2. On mount (via `useEffect`), calls `healthService.checkHealth()`.
- * 3. Renders a card dashboard showing frontend status (port 5173) and backend status (port 3001, uptime, environment).
- * 4. Provides an interactive "Ping Backend Again" button to re-trigger connectivity verification on demand.
+ * @description Root UI view component integrating the system health monitor and the
+ * interactive chatbot window with multi-provider LangChain failover.
  */
 
 import { useEffect, useState } from 'react';
 import { HealthService, HealthStatus } from './services/HealthService';
+import { ChatWindow } from './components/chat/ChatWindow';
 
 const healthService = new HealthService();
 
@@ -41,50 +33,70 @@ export function App() {
   }, []);
 
   return (
-    <div className="card">
-      <h1>CIS 4626 Project Foundation</h1>
-      <p>Basic server and client setup with OOP architecture.</p>
+    <div style={{ maxWidth: '960px', margin: '0 auto', padding: '1.5rem' }}>
+      <header style={{ marginBottom: '1.5rem', textAlign: 'center' }}>
+        <h1 style={{ fontSize: '1.8rem', color: '#111827', margin: '0 0 0.5rem 0' }}>
+          Resume Builder &amp; Job Application Planner
+        </h1>
+        <p style={{ color: '#4b5563', margin: 0, fontSize: '0.95rem' }}>
+          AI-driven resume tailoring with LangChain multi-provider failover architecture.
+        </p>
+      </header>
 
-      <div className="status-grid">
-        <div className="status-item">
-          <h3>Frontend (Client)</h3>
-          <span className="badge badge-online">Online (Vite + React + TS)</span>
-          <p style={{ fontSize: '0.9rem', color: '#6b7280', marginTop: '0.75rem' }}>
-            Port 5173
-          </p>
+      {/* Connectivity & System Health Status */}
+      <div className="card" style={{ marginBottom: '1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+          <h2 style={{ fontSize: '1rem', margin: 0, color: '#374151' }}>System Status</h2>
+          <button
+            onClick={fetchHealth}
+            disabled={loading}
+            style={{
+              fontSize: '0.75rem',
+              padding: '4px 10px',
+              borderRadius: '6px',
+              border: '1px solid #d1d5db',
+              backgroundColor: '#f9fafb',
+              cursor: loading ? 'not-allowed' : 'pointer',
+            }}
+          >
+            {loading ? 'Pinging Server...' : 'Ping Backend Again'}
+          </button>
         </div>
 
-        <div className="status-item">
-          <h3>Backend (Server)</h3>
-          {loading && <span className="badge badge-loading">Connecting...</span>}
-          {!loading && health && (
-            <div>
-              <span className="badge badge-online">Connected (HTTP 200 OK)</span>
-              <p style={{ fontSize: '0.9rem', color: '#4b5563', margin: '0.5rem 0 0.25rem 0' }}>
-                <strong>Environment:</strong> {health.environment}
-              </p>
-              <p style={{ fontSize: '0.9rem', color: '#4b5563', margin: '0.25rem 0' }}>
-                <strong>Uptime:</strong> {health.uptimeSeconds}s
-              </p>
-              <p style={{ fontSize: '0.8rem', color: '#9ca3af', margin: '0.25rem 0' }}>
-                {health.timestamp}
-              </p>
-            </div>
-          )}
-          {!loading && error && (
-            <div>
-              <span className="badge badge-error">Disconnected</span>
-              <p style={{ fontSize: '0.85rem', color: '#dc2626', marginTop: '0.5rem' }}>
-                {error}
-              </p>
-            </div>
-          )}
+        <div className="status-grid">
+          <div className="status-item">
+            <h3>Frontend (Client)</h3>
+            <span className="badge badge-online">Online (Vite + React + TS)</span>
+            <p style={{ fontSize: '0.85rem', color: '#6b7280', marginTop: '0.5rem', marginBottom: 0 }}>
+              Port 5173
+            </p>
+          </div>
+
+          <div className="status-item">
+            <h3>Backend (Server)</h3>
+            {loading && <span className="badge badge-loading">Connecting...</span>}
+            {!loading && health && (
+              <div>
+                <span className="badge badge-online">Connected (HTTP 200 OK)</span>
+                <p style={{ fontSize: '0.85rem', color: '#4b5563', margin: '0.4rem 0 0.2rem 0' }}>
+                  <strong>Environment:</strong> {health.environment} | <strong>Uptime:</strong> {health.uptimeSeconds}s
+                </p>
+              </div>
+            )}
+            {!loading && error && (
+              <div>
+                <span className="badge badge-error">Disconnected</span>
+                <p style={{ fontSize: '0.8rem', color: '#dc2626', marginTop: '0.4rem', marginBottom: 0 }}>
+                  {error}
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      <button onClick={fetchHealth} disabled={loading}>
-        {loading ? 'Pinging Server...' : 'Ping Backend Again'}
-      </button>
+      {/* Chatbot Window */}
+      <ChatWindow />
     </div>
   );
 }
