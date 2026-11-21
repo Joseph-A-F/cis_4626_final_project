@@ -13,6 +13,8 @@ export interface ProviderMetadata {
   brandName: string;
   brandColor: string;
   model: string;
+  iconPath?: string;
+  iconUrl?: string;
 }
 
 export interface FailoverEvent {
@@ -27,6 +29,21 @@ export interface ILlmProviderStrategy {
   readonly brandName: string;
   readonly brandColor: string;
   readonly model: string;
+  readonly iconUrl?: string;
+
+  /**
+   * Fetches the provider's SVG icon from the internet and writes it into a temporary directory.
+   * Gracefully falls back to an embedded SVG asset if the network request fails.
+   *
+   * @param targetDir - Directory where the SVG file is written (defaults to provider's temp or shared temp dir).
+   * @returns Path to the written SVG file on disk.
+   */
+  fetchAndSaveIcon(targetDir?: string): Promise<string>;
+
+  /**
+   * Retrieves the raw SVG icon content (from disk cache, network, or fallback).
+   */
+  getSvgIcon(targetDir?: string): Promise<string>;
 
   /**
    * Checks whether the provider is configured and eligible to be attempted

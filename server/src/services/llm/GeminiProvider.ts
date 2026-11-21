@@ -1,6 +1,7 @@
 /**
  * @file GeminiProvider.ts
- * @description Google Gemini provider strategy implementing LangChain's ChatGoogleGenerativeAI.
+ * @description Google Gemini provider strategy implementing LangChain's ChatGoogleGenerativeAI
+ * with SVG icon fetching and local disk caching.
  */
 
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
@@ -12,9 +13,23 @@ export class GeminiProvider extends BaseLlmProvider {
   public readonly brandName = 'Google Gemini';
   public readonly brandColor = '#1a73e8';
   public readonly model: string;
+
+  /**
+   * Remote URL for the Google Gemini SVG icon.
+   */
+  public readonly iconUrl =
+    'https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/googlegemini.svg';
+
+  /**
+   * Embedded fallback SVG icon representing Google Gemini.
+   */
+  protected readonly fallbackSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="#1a73e8">
+  <path d="M12 0C12 6.627 6.627 12 0 12c6.627 0 12 5.627 12 12 0-6.627 5.627-12 12-12-6.627 0-12-5.627-12-12z"/>
+</svg>`;
+
   private readonly apiKey?: string;
 
-  constructor(apiKey?: string, model: string = 'gemini-1.5-flash') {
+  constructor(apiKey?: string, model: string = 'gemini-2.5-flash') {
     super();
     this.apiKey = apiKey;
     this.model = model;

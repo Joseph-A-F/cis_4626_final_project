@@ -45,9 +45,19 @@ export class ConfigService {
   public readonly geminiApiKey?: string;
 
   /**
+   * Model identifier for Google Gemini (defaults to 'gemini-2.5-flash').
+   */
+  public readonly geminiModel: string;
+
+  /**
    * API Key for OpenAI models.
    */
   public readonly openaiApiKey?: string;
+
+  /**
+   * Model identifier for OpenAI (defaults to 'gpt-4o-mini').
+   */
+  public readonly openaiModel: string;
 
   /**
    * API Key for Anthropic Claude models.
@@ -55,9 +65,19 @@ export class ConfigService {
   public readonly anthropicApiKey?: string;
 
   /**
+   * Model identifier for Anthropic Claude (defaults to 'claude-3-7-sonnet-latest').
+   */
+  public readonly anthropicModel: string;
+
+  /**
    * Base URL for local Ollama instances (defaults to http://localhost:11434).
    */
   public readonly ollamaBaseUrl: string;
+
+  /**
+   * Model identifier for local Ollama (defaults to 'llama3.3').
+   */
+  public readonly ollamaModel: string;
 
   /**
    * Prioritized list of LLM provider keys for the failover chain.
@@ -71,6 +91,11 @@ export class ConfigService {
   public readonly mockTempDir: string;
 
   /**
+   * Temporary directory path where fetched provider SVG icons are saved and cached.
+   */
+  public readonly iconsTempDir: string;
+
+  /**
    * Private constructor to enforce the Singleton pattern.
    * Loads and parses runtime configuration values from environment variables with fallback defaults.
    */
@@ -80,9 +105,14 @@ export class ConfigService {
     this.nodeEnv = process.env.NODE_ENV || 'development';
 
     this.geminiApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+    this.geminiModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
     this.openaiApiKey = process.env.OPENAI_API_KEY;
+    this.openaiModel = process.env.OPENAI_MODEL || 'gpt-4o-mini';
     this.anthropicApiKey = process.env.ANTHROPIC_API_KEY;
+    this.anthropicModel =
+      process.env.ANTHROPIC_MODEL || 'claude-3-7-sonnet-latest';
     this.ollamaBaseUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+    this.ollamaModel = process.env.OLLAMA_MODEL || 'llama3.3';
 
     const rawChain = process.env.LLM_PROVIDER_CHAIN;
     this.providerChain = rawChain
@@ -92,6 +122,11 @@ export class ConfigService {
     this.mockTempDir = path.resolve(
       process.cwd(),
       process.env.MOCK_TEMP_DIR || 'temp/mock_runtime'
+    );
+
+    this.iconsTempDir = path.resolve(
+      process.cwd(),
+      process.env.ICONS_TEMP_DIR || 'temp/icons'
     );
   }
 

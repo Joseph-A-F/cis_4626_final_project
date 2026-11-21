@@ -8,6 +8,7 @@ export interface ProviderMetadata {
   brandName: string;
   brandColor: string;
   model: string;
+  iconUrl?: string;
 }
 
 export interface FailoverNotice {

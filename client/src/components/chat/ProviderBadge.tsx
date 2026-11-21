@@ -1,9 +1,11 @@
 /**
  * @file ProviderBadge.tsx
  * @description Renders a pill badge reflecting the current AI provider's brand identity and icon.
+ * Dynamically loads the provider's SVG icon from the server's cached temporary directory endpoint,
+ * gracefully falling back to the brand emoji/icon if offline or unavailable.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { getProviderTheme } from '../../theme/providerThemes';
 
 interface ProviderBadgeProps {
@@ -19,6 +21,11 @@ export const ProviderBadge: React.FC<ProviderBadgeProps> = ({
 }) => {
   const theme = getProviderTheme(providerId);
   const displayName = brandName || theme.brandName;
+  const [svgError, setSvgError] = useState(false);
+
+  const iconEndpoint = providerId
+    ? `http://localhost:3001/api/chat/icons/${providerId.toLowerCase().trim()}`
+    : null;
 
   return (
     <div
@@ -38,7 +45,22 @@ export const ProviderBadge: React.FC<ProviderBadgeProps> = ({
       }}
       title={`Active Model: ${model || theme.id}`}
     >
-      <span>{theme.iconSvg}</span>
+      {iconEndpoint && !svgError ? (
+        <img
+          src={iconEndpoint}
+          alt=""
+          aria-hidden="true"
+          onError={() => setSvgError(true)}
+          style={{
+            width: '14px',
+            height: '14px',
+            objectFit: 'contain',
+            verticalAlign: 'middle',
+          }}
+        />
+      ) : (
+        <span>{theme.iconSvg}</span>
+      )}
       <span>{displayName}</span>
       {model && (
         <span style={{ opacity: 0.75, fontWeight: 400, marginLeft: '2px' }}>

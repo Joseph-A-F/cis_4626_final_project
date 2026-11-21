@@ -26,14 +26,14 @@ export class LlmProviderFactory {
     switch (providerId.toLowerCase()) {
       case 'gemini':
       case 'google':
-        return new GeminiProvider(config.geminiApiKey);
+        return new GeminiProvider(config.geminiApiKey, config.geminiModel);
       case 'openai':
-        return new OpenAiProvider(config.openaiApiKey);
+        return new OpenAiProvider(config.openaiApiKey, config.openaiModel);
       case 'anthropic':
       case 'claude':
-        return new AnthropicProvider(config.anthropicApiKey);
+        return new AnthropicProvider(config.anthropicApiKey, config.anthropicModel);
       case 'ollama':
-        return new OllamaProvider(config.ollamaBaseUrl);
+        return new OllamaProvider(config.ollamaBaseUrl, config.ollamaModel);
       case 'mock':
       case 'local':
         return new MockRuntimeProvider(config.mockTempDir);

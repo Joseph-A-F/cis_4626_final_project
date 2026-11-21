@@ -24,6 +24,8 @@ export interface IChatService {
     callbacks: StreamExecutionCallbacks
   ): Promise<StreamExecutionResult>;
   cleanupMockRuntime(): void;
+  fetchAllProviderIcons(targetDir?: string): Promise<Record<string, string>>;
+  getProviderSvgIcon(providerId: string, targetDir?: string): Promise<string | null>;
 }
 
 export class ChatService extends BaseService implements IChatService {
@@ -53,6 +55,34 @@ export class ChatService extends BaseService implements IChatService {
   ): Promise<StreamExecutionResult> {
     const formattedMessages = this.ensureSystemPrompt(messages);
     return this.failoverManager.executeStream(formattedMessages, callbacks);
+  }
+
+  /**
+   * Instructs all configured LLM providers to fetch their SVG icons from the internet
+   * and save them into the temporary icons directory.
+   */
+  public async fetchAllProviderIcons(targetDir?: string): Promise<Record<string, string>> {
+    const dir = targetDir || this.config.iconsTempDir;
+    return this.failoverManager.fetchAllProviderIcons(dir);
+  }
+
+  /**
+   * Retrieves the raw SVG icon string for a specified provider by ID.
+   */
+  public async getProviderSvgIcon(
+    providerId: string,
+    targetDir?: string
+  ): Promise<string | null> {
+    const dir = targetDir || this.config.iconsTempDir;
+    const provider = this.failoverManager
+      .getProviders()
+      .find((p) => p.id.toLowerCase() === providerId.toLowerCase());
+
+    if (!provider) {
+      return null;
+    }
+
+    return provider.getSvgIcon(dir);
   }
 
   /**

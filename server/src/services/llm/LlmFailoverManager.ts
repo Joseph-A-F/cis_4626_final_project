@@ -10,7 +10,13 @@
  * 3. Immediately engages the next provider in the chain.
  */
 
-import {
+export type {
+  ChatInputMessage,
+  FailoverEvent,
+  ILlmProviderStrategy,
+  ProviderMetadata,
+} from './ILlmProviderStrategy.js';
+import type {
   ChatInputMessage,
   FailoverEvent,
   ILlmProviderStrategy,
@@ -41,6 +47,29 @@ export class LlmFailoverManager {
    */
   public getProviders(): ILlmProviderStrategy[] {
     return [...this.providers];
+  }
+
+  /**
+   * Commands all configured model providers to fetch their SVG icons from the internet
+   * and save them to the specified temporary directory.
+   *
+   * @param targetDir - Temporary directory path where the SVG files will be stored.
+   * @returns Record mapping provider IDs to the saved absolute file paths on disk.
+   */
+  public async fetchAllProviderIcons(targetDir?: string): Promise<Record<string, string>> {
+    const results: Record<string, string> = {};
+    for (const provider of this.providers) {
+      try {
+        const savedPath = await provider.fetchAndSaveIcon(targetDir);
+        results[provider.id] = savedPath;
+      } catch (err: unknown) {
+        console.error(
+          `[LlmFailoverManager] Failed to fetch SVG icon for provider [${provider.brandName}]:`,
+          err
+        );
+      }
+    }
+    return results;
   }
 
   /**
@@ -83,6 +112,7 @@ export class LlmFailoverManager {
               brandName: provider.brandName,
               brandColor: provider.brandColor,
               model: provider.model,
+              iconUrl: provider.iconUrl,
             });
             metaEmitted = true;
           }
@@ -98,6 +128,7 @@ export class LlmFailoverManager {
             brandName: provider.brandName,
             brandColor: provider.brandColor,
             model: provider.model,
+            iconUrl: provider.iconUrl,
           });
         }
 
@@ -112,6 +143,7 @@ export class LlmFailoverManager {
             brandName: provider.brandName,
             brandColor: provider.brandColor,
             model: provider.model,
+            iconUrl: provider.iconUrl,
           },
           failoverHistory,
         };

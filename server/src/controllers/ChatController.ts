@@ -18,9 +18,62 @@ export class ChatController extends BaseController {
   }
 
   protected initRoutes(): void {
+    this.router.get('/icons', this.handleGetIcons.bind(this));
+    this.router.get('/icons/:providerId', this.handleGetProviderIcon.bind(this));
+    this.router.post('/icons/fetch', this.handleFetchIcons.bind(this));
     this.router.post('/stream', this.handleStream.bind(this));
     this.router.post('/', this.handleChat.bind(this));
     this.router.delete('/mock-temp', this.handleDeleteMockTemp.bind(this));
+  }
+
+  /**
+   * Fetches and saves all provider SVG icons to the temporary directory, returning their paths.
+   */
+  public async handleGetIcons(req: Request, res: Response): Promise<Response> {
+    try {
+      const results = await this.chatService.fetchAllProviderIcons();
+      return this.sendSuccess(res, results);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to retrieve provider icons';
+      return this.sendError(res, msg, 500);
+    }
+  }
+
+  /**
+   * Streams the raw SVG icon directly for the requested provider ID.
+   */
+  public async handleGetProviderIcon(req: Request, res: Response): Promise<Response | void> {
+    const providerId = req.params.providerId;
+    if (!providerId) {
+      return this.sendError(res, 'Provider ID is required', 400);
+    }
+
+    try {
+      const svg = await this.chatService.getProviderSvgIcon(providerId);
+      if (!svg) {
+        return this.sendError(res, `Provider icon not found for '${providerId}'`, 404);
+      }
+      res.type('image/svg+xml').send(svg);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error retrieving provider SVG icon';
+      return this.sendError(res, msg, 500);
+    }
+  }
+
+  /**
+   * Triggers fetching of all provider SVG icons from the internet to the temporary directory.
+   */
+  public async handleFetchIcons(req: Request, res: Response): Promise<Response> {
+    try {
+      const results = await this.chatService.fetchAllProviderIcons();
+      return this.sendSuccess(res, {
+        message: 'Provider icons fetched and saved to temporary directory successfully.',
+        icons: results,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to fetch provider icons';
+      return this.sendError(res, msg, 500);
+    }
   }
 
   /**

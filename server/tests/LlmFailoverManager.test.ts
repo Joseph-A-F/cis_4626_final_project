@@ -4,18 +4,18 @@
  * error logging behavior, and mock runtime temporary directory management.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import {
-  LlmFailoverManager,
-} from '../src/services/llm/LlmFailoverManager.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ChatInputMessage,
   FailoverEvent,
   ILlmProviderStrategy,
   ProviderMetadata,
 } from '../src/services/llm/ILlmProviderStrategy.js';
+import {
+  LlmFailoverManager,
+} from '../src/services/llm/LlmFailoverManager.js';
 import { MockRuntimeProvider } from '../src/services/llm/MockRuntimeProvider.js';
 
 class MockFailingProvider implements ILlmProviderStrategy {
@@ -23,6 +23,7 @@ class MockFailingProvider implements ILlmProviderStrategy {
   public readonly brandName: string;
   public readonly brandColor = '#ff0000';
   public readonly model: string;
+  public readonly iconUrl = 'https://example.com/fail.svg';
   private readonly failureError: Error;
 
   constructor(id: string, brandName: string, model: string, error: Error) {
@@ -36,6 +37,15 @@ class MockFailingProvider implements ILlmProviderStrategy {
     return true;
   }
 
+  public async fetchAndSaveIcon(targetDir?: string): Promise<string> {
+    const dir = targetDir || '/tmp';
+    return path.join(dir, `${this.id}.svg`);
+  }
+
+  public async getSvgIcon(): Promise<string> {
+    return '<svg><text>Mock Failing</text></svg>';
+  }
+
   public async generateStream(): Promise<string> {
     throw this.failureError;
   }
@@ -46,6 +56,7 @@ class MockSuccessfulProvider implements ILlmProviderStrategy {
   public readonly brandName: string;
   public readonly brandColor: string;
   public readonly model: string;
+  public readonly iconUrl = 'https://example.com/success.svg';
   private readonly cannedResponse: string;
 
   constructor(
@@ -64,6 +75,15 @@ class MockSuccessfulProvider implements ILlmProviderStrategy {
 
   public isConfigured(): boolean {
     return true;
+  }
+
+  public async fetchAndSaveIcon(targetDir?: string): Promise<string> {
+    const dir = targetDir || '/tmp';
+    return path.join(dir, `${this.id}.svg`);
+  }
+
+  public async getSvgIcon(): Promise<string> {
+    return '<svg><text>Mock Success</text></svg>';
   }
 
   public async generateStream(
@@ -129,6 +149,7 @@ describe('LlmFailoverManager Unit Tests', () => {
       brandName: 'Google Gemini',
       brandColor: '#1a73e8',
       model: 'gemini-1.5-flash',
+      iconUrl: 'https://example.com/success.svg',
     });
     expect(receivedChunks.join('').trim()).toBe('Hello from Gemini!');
     expect(failoverEvents.length).toBe(0);
@@ -168,7 +189,7 @@ describe('LlmFailoverManager Unit Tests', () => {
     // Verify fallback succeeded
     expect(result.content).toBe('Rescued by Gemini!');
     expect(result.provider.id).toBe('gemini');
-    expect(receivedMeta?.id).toBe('gemini');
+    expect((receivedMeta as ProviderMetadata | null)?.id).toBe('gemini');
 
     // Verify failover event was captured
     expect(failoverEvents.length).toBe(1);

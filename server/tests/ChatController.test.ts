@@ -65,6 +65,21 @@ class StubChatService implements IChatService {
   public cleanupMockRuntime(): void {
     this.cleanedUp = true;
   }
+
+  public async fetchAllProviderIcons(targetDir?: string): Promise<Record<string, string>> {
+    return {
+      gemini: '/tmp/icons/gemini.svg',
+      openai: '/tmp/icons/openai.svg',
+      mock: '/tmp/icons/mock.svg',
+    };
+  }
+
+  public async getProviderSvgIcon(providerId: string, targetDir?: string): Promise<string | null> {
+    if (providerId === 'gemini') {
+      return '<svg><text>Gemini</text></svg>';
+    }
+    return null;
+  }
 }
 
 describe('ChatController Integration Tests', () => {
@@ -127,5 +142,33 @@ describe('ChatController Integration Tests', () => {
 
     expect(response.body.success).toBe(true);
     expect(stubService.cleanedUp).toBe(true);
+  });
+
+  it('GET /api/chat/icons should return 200 with map of saved provider icons', async () => {
+    const response = await request(serverApp.getApp())
+      .get('/api/chat/icons')
+      .expect(200);
+
+    expect(response.body.success).toBe(true);
+    expect(response.body.data.gemini).toBe('/tmp/icons/gemini.svg');
+  });
+
+  it('GET /api/chat/icons/:providerId should serve SVG icon or 404', async () => {
+    const successRes = await request(serverApp.getApp())
+      .get('/api/chat/icons/gemini')
+      .expect('Content-Type', /image\/svg\+xml/)
+      .expect(200);
+
+    const svgContent =
+      successRes.text ||
+      (Buffer.isBuffer(successRes.body)
+        ? successRes.body.toString('utf-8')
+        : String(successRes.body || ''));
+
+    expect(svgContent).toContain('<svg');
+
+    await request(serverApp.getApp())
+      .get('/api/chat/icons/nonexistent')
+      .expect(404);
   });
 });
