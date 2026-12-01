@@ -1,6 +1,14 @@
 /**
  * @file chat.ts
  * @description Type definitions for client-side chat messages, provider branding, and failover notifications.
+ *
+ * Purpose:
+ * Establishes shared TypeScript interfaces between `ChatService`, custom hooks, theme utilities,
+ * and chat UI components so SSE events and message state remain strongly typed.
+ *
+ * How it accomplishes this:
+ * Exports data structures mirroring the backend's SSE event payloads (`ProviderMetadata`,
+ * `FailoverNotice`, `StreamStatusNotice`, `ModelConfigStatus`) and UI message items (`ChatMessage`).
  */
 
 /**

@@ -16,7 +16,10 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+// Locate the mount element and render the root React tree in StrictMode.
+const rootElement = document.getElementById('root') as HTMLElement;
+const reactRoot = ReactDOM.createRoot(rootElement);
+reactRoot.render(
   <React.StrictMode>
     <App />
   </React.StrictMode>

@@ -2,6 +2,15 @@
  * @file ProviderFailoverBanner.tsx
  * @description Displays alert notifications whenever an upstream AI provider bounces back an error
  * and the system automatically falls back to an alternate provider.
+ *
+ * Purpose:
+ * Keeps failover behavior transparent to the user by surfacing provider error details,
+ * diagnostic hints, and the fallback target model.
+ *
+ * How it accomplishes this:
+ * 1. Returns `null` when `notices` is empty.
+ * 2. Renders a dismissible warning card per `FailoverNotice`, including diagnosis and next provider.
+ * 3. Provides a "Dismiss all notices" control when multiple notices are shown.
  */
 
 import React from 'react';
@@ -24,7 +33,9 @@ export const ProviderFailoverBanner: React.FC<ProviderFailoverBannerProps> = ({
   onDismiss,
   onClearAll,
 }) => {
-  if (notices.length === 0) return null;
+  if (notices.length === 0) {
+    return null;
+  }
 
   return (
     <div className="failover-banner-container" style={{ marginBottom: '1rem' }}>

@@ -41,9 +41,9 @@ describe('HealthController Integration Test', () => {
   });
 
   it('GET /api/health should return 200 OK with success envelope', async () => {
-    const response = await request(serverApp.getApp())
-      .get('/api/health')
-      .expect(200);
+    const httpRequest = request(serverApp.getApp());
+    const pendingGet = httpRequest.get('/api/health');
+    const response = await pendingGet.expect(200);
 
     expect(response.body).toHaveProperty('success', true);
     expect(response.body).toHaveProperty('data');

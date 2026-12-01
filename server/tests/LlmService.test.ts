@@ -2,6 +2,15 @@
  * @file LlmService.test.ts
  * @description Unit tests for the unified LlmService covering server-defined model-to-model
  * priority chains, failover across models (including same-provider models), and mock cleanup.
+ *
+ * Purpose:
+ * Verifies priority-chain parsing, credential diagnostics, model-to-model failover, timeout
+ * and abort handling, and local mock fallback behavior without making live external API calls.
+ *
+ * How it accomplishes this:
+ * 1. Injects fake `BaseChatModel` instances via `modelFactory` to simulate streams, errors, and hangs.
+ * 2. Exercises `executeStream`, `getModelConfigStatuses`, and `cleanupMockRuntime` against `ConfigService` stubs.
+ * 3. Asserts emitted callbacks (`onStatus`, `onMeta`, `onChunk`, `onFailover`) and temporary file cleanup.
  */
 
 import fs from 'fs';

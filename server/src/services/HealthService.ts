@@ -16,6 +16,9 @@
 
 import { BaseService } from './BaseService.js';
 
+/**
+ * Snapshot payload describing current backend service health and runtime metadata.
+ */
 export interface HealthStatus {
   status: 'ok' | 'degraded' | 'error';
   uptimeSeconds: number;
@@ -23,12 +26,22 @@ export interface HealthStatus {
   environment: string;
 }
 
+/**
+ * Domain service computing server health status independently from Express transport details.
+ */
 export class HealthService extends BaseService {
+  /**
+   * Evaluates current Node process uptime and returns a typed `HealthStatus` snapshot.
+   */
   public getHealthStatus(environment: string): HealthStatus {
+    const currentDate = new Date();
+    const timestamp = currentDate.toISOString();
+    const uptimeSeconds = Math.floor(process.uptime());
+
     return {
       status: 'ok',
-      uptimeSeconds: Math.floor(process.uptime()),
-      timestamp: new Date().toISOString(),
+      uptimeSeconds,
+      timestamp,
       environment,
     };
   }

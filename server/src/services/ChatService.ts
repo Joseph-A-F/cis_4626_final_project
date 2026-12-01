@@ -1,6 +1,15 @@
 /**
  * @file ChatService.ts
  * @description Domain service handling chatbot message exchanges, prompt shaping, and LLM orchestration.
+ *
+ * Purpose:
+ * Encapsulates resume-assistant conversation orchestration so HTTP controllers remain decoupled
+ * from system prompt management and LLM failover execution.
+ *
+ * How it accomplishes this:
+ * 1. Defines the `IChatService` contract for controller dependency injection and test stubbing.
+ * 2. Injects `LlmService` (or a default instance configured via `ConfigService`).
+ * 3. Ensures a domain system prompt is prepended before delegating streaming to `LlmService`.
  */
 
 import { BaseService } from './BaseService.js';
@@ -41,7 +50,11 @@ export class ChatService extends BaseService implements IChatService {
     llmService?: LlmService
   ) {
     super();
-    this.llmService = llmService ?? new LlmService(config);
+    if (llmService) {
+      this.llmService = llmService;
+    } else {
+      this.llmService = new LlmService(config);
+    }
   }
 
   /**

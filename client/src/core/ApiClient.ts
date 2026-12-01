@@ -16,23 +16,38 @@
 
 import { ConfigService } from './ConfigService';
 
+/**
+ * Standard JSON response envelope returned by backend REST endpoints.
+ */
 export interface ApiResponse<T> {
   success: boolean;
   data?: T;
   error?: string;
 }
 
+/**
+ * Typed HTTP client wrapping `fetch` with base URL resolution and response envelope validation.
+ */
 export class ApiClient {
   private readonly baseUrl: string;
 
+  /**
+   * Initializes the client using the configured API base URL.
+   */
   constructor(configService: ConfigService = ConfigService.getInstance()) {
     this.baseUrl = configService.apiBaseUrl;
   }
 
+  /**
+   * Executes an HTTP `GET` request against `endpoint` and unwraps the JSON `data` payload.
+   */
   public async get<T>(endpoint: string): Promise<T> {
     return this.request<T>(endpoint, { method: 'GET' });
   }
 
+  /**
+   * Executes an HTTP `POST` request with a JSON body against `endpoint`.
+   */
   public async post<T, B = unknown>(endpoint: string, body: B): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'POST',
@@ -40,8 +55,23 @@ export class ApiClient {
     });
   }
 
+  /**
+   * Executes an HTTP `DELETE` request against `endpoint` and unwraps the JSON `data` payload.
+   */
+  public async delete<T>(endpoint: string): Promise<T> {
+    return this.request<T>(endpoint, { method: 'DELETE' });
+  }
+
+  /**
+   * Sends a normalized HTTP request, checks status codes, and validates the `{ success, data }` envelope.
+   */
   private async request<T>(endpoint: string, options: RequestInit): Promise<T> {
-    const url = `${this.baseUrl}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+    let normalizedEndpoint = `/${endpoint}`;
+    if (endpoint.startsWith('/')) {
+      normalizedEndpoint = endpoint;
+    }
+    const url = `${this.baseUrl}${normalizedEndpoint}`;
+
     const headers = {
       'Content-Type': 'application/json',
       ...options.headers,

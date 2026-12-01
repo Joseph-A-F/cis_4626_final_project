@@ -1,6 +1,15 @@
 /**
  * @file ChatService.test.ts
  * @description Unit tests for client-side ChatService SSE streaming and event parsing.
+ *
+ * Purpose:
+ * Verifies that `ChatService` parses Server-Sent Events streams (`status`, `failover`,
+ * `meta`, `token`, `done`), handles HTTP errors, and calls model/cleanup REST endpoints.
+ *
+ * How it accomplishes this:
+ * 1. Stubs `globalThis.fetch` with synthetic `ReadableStream` SSE payloads and JSON responses.
+ * 2. Exercises `streamMessage()`, `deleteMockRuntime()`, and `getAvailableModels()`.
+ * 3. Asserts callback payloads, HTTP error propagation, and parsed model diagnostics.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';

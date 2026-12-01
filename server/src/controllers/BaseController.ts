@@ -46,7 +46,8 @@ export abstract class BaseController implements IController {
    * @returns The Express response.
    */
   protected sendSuccess<T>(res: Response, data: T, statusCode: number = 200): Response {
-    return res.status(statusCode).json({
+    const responseWithStatus = res.status(statusCode);
+    return responseWithStatus.json({
       success: true,
       data,
     });
@@ -61,9 +62,21 @@ export abstract class BaseController implements IController {
    * @returns The Express response.
    */
   protected sendError(res: Response, message: string, statusCode: number = 500): Response {
-    return res.status(statusCode).json({
+    const responseWithStatus = res.status(statusCode);
+    return responseWithStatus.json({
       success: false,
       error: message,
     });
+  }
+
+  /**
+   * Extracts a readable error message from an unknown thrown value using an `if/else` check.
+   * Returns `fallback` when the thrown value is not a standard `Error` instance.
+   */
+  protected extractErrorMessage(err: unknown, fallback: string): string {
+    if (err instanceof Error) {
+      return err.message;
+    }
+    return fallback;
   }
 }

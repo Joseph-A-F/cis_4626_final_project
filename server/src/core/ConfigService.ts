@@ -98,6 +98,7 @@ export class ConfigService {
     this.corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
     this.nodeEnv = process.env.NODE_ENV || 'development';
 
+    // Trim optional AI provider credentials and treat blank strings as unconfigured.
     this.geminiApiKey =
       process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || undefined;
     this.openaiApiKey = process.env.OPENAI_API_KEY?.trim() || undefined;
@@ -109,28 +110,43 @@ export class ConfigService {
       process.env.MOCK_TEMP_DIR || 'temp/mock_runtime'
     );
 
-    this.llmRequestTimeoutMs = ConfigService.parsePositiveInt(
+    // Parse LLM timeout, notice interval, and retry limits with safe lower bounds.
+    this.llmRequestTimeoutMs = ConfigService.parseIntWithMinimum(
       process.env.LLM_REQUEST_TIMEOUT_MS,
+      1,
       20000
     );
-    this.llmWaitNoticeIntervalMs = ConfigService.parsePositiveInt(
+    this.llmWaitNoticeIntervalMs = ConfigService.parseIntWithMinimum(
       process.env.LLM_WAIT_NOTICE_INTERVAL_MS,
+      1,
       3000
     );
-    this.llmMaxRetries = ConfigService.parseNonNegativeInt(
+    this.llmMaxRetries = ConfigService.parseIntWithMinimum(
       process.env.LLM_MAX_RETRIES,
+      0,
       0
     );
   }
 
-  private static parsePositiveInt(raw: string | undefined, fallback: number): number {
-    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-  }
+  /**
+   * Parses an integer environment variable and enforces a minimum allowed value.
+   * Returns `fallback` when the input is missing, non-numeric, or below `minValue`.
+   */
+  private static parseIntWithMinimum(
+    raw: string | undefined,
+    minValue: number,
+    fallback: number
+  ): number {
+    if (!raw) {
+      return fallback;
+    }
 
-  private static parseNonNegativeInt(raw: string | undefined, fallback: number): number {
-    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed) && parsed >= minValue) {
+      return parsed;
+    }
+
+    return fallback;
   }
 
   /**

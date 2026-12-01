@@ -15,6 +15,9 @@
 
 import { ApiClient } from '../core/ApiClient';
 
+/**
+ * Health check payload returned by the backend `/api/health` endpoint.
+ */
 export interface HealthStatus {
   status: 'ok' | 'degraded' | 'error';
   uptimeSeconds: number;
@@ -22,13 +25,22 @@ export interface HealthStatus {
   environment: string;
 }
 
+/**
+ * Client-side domain service querying the backend health check API via `ApiClient`.
+ */
 export class HealthService {
   private readonly apiClient: ApiClient;
 
+  /**
+   * Initializes the service with an `ApiClient` instance for HTTP requests.
+   */
   constructor(apiClient: ApiClient = new ApiClient()) {
     this.apiClient = apiClient;
   }
 
+  /**
+   * Requests current server health, environment, and uptime diagnostics.
+   */
   public async checkHealth(): Promise<HealthStatus> {
     return this.apiClient.get<HealthStatus>('/api/health');
   }

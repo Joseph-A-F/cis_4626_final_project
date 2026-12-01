@@ -1,29 +1,47 @@
 /**
  * @file ChatMessageList.tsx
  * @description Scrollable message history list with automatic scroll-to-bottom and empty state suggestions.
+ *
+ * Purpose:
+ * Displays the conversation thread or an onboarding prompt list when no messages exist yet.
+ *
+ * How it accomplishes this:
+ * 1. Renders suggested resume-building prompts when `messages` is empty.
+ * 2. Maps each `ChatMessage` to a `ChatMessageItem` inside a scrollable container.
+ * 3. Uses a `useRef` anchor and `useEffect` to smoothly scroll to the newest message.
  */
 
 import React, { useEffect, useRef } from 'react';
 import { ChatMessage } from '../../types/chat';
 import { ChatMessageItem } from './ChatMessageItem';
 
+/**
+ * Props for `ChatMessageList`.
+ */
 interface ChatMessageListProps {
   messages: ChatMessage[];
   onSelectSuggestion?: (prompt: string) => void;
 }
 
+/**
+ * Starter prompts displayed when the conversation history is empty.
+ */
 const SUGGESTED_PROMPTS = [
   'Analyze my master resume for missing skills in a Senior Software Engineer job posting.',
   'How do I tailor my project accomplishments using the STAR framework?',
   'What are the strongest technical keywords for cloud and microservices roles?',
 ];
 
+/**
+ * Renders either the empty-state prompt suggestions or the scrollable message history.
+ */
 export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   messages,
   onSelectSuggestion,
 }) => {
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  // Scroll smoothly to the bottom anchor whenever a new message or token arrives.
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);

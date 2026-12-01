@@ -2,6 +2,16 @@
  * @file ModelStatusPanel.tsx
  * @description Displays the ordered backend LLM priority chain and configuration diagnostics
  * for each model (configured vs. misconfigured with specific reasons and suggestions).
+ *
+ * Purpose:
+ * Gives developers and users immediate visibility into which models in the backend failover
+ * chain are ready and why any unconfigured entries will be skipped.
+ *
+ * How it accomplishes this:
+ * 1. Summarizes total ready models out of the full priority chain and offers a refresh button.
+ * 2. Renders individual model cards via `renderModelCard()` with explicit `if/else` helpers
+ *    for status labels, badge colors, and border styles.
+ * 3. Displays actionable remediation hints when a model lacks credentials or valid configuration.
  */
 
 import React from 'react';
@@ -18,6 +28,137 @@ interface ModelStatusPanelProps {
 }
 
 /**
+ * Returns the cursor style for the panel refresh button.
+ */
+function getRefreshButtonCursor(isLoading: boolean): string {
+  if (isLoading) {
+    return 'not-allowed';
+  }
+  return 'pointer';
+}
+
+/**
+ * Returns the text label for the panel refresh button.
+ */
+function getRefreshButtonLabel(isLoading: boolean): string {
+  if (isLoading) {
+    return 'Refreshing...';
+  }
+  return '↻ Refresh';
+}
+
+/**
+ * Returns the border style for a model diagnostic card based on configuration readiness.
+ */
+function getModelCardBorder(configured: boolean): string {
+  if (configured) {
+    return '1px solid #bbf7d0';
+  }
+  return '1px solid #fde68a';
+}
+
+/**
+ * Computes badge colors for a model's readiness pill.
+ */
+function getStatusBadgeStyle(configured: boolean): React.CSSProperties {
+  let backgroundColor = '#fef3c7';
+  let color = '#92400e';
+
+  if (configured) {
+    backgroundColor = '#dcfce7';
+    color = '#166534';
+  }
+
+  return {
+    fontSize: '0.72rem',
+    fontWeight: 600,
+    padding: '2px 7px',
+    borderRadius: '999px',
+    backgroundColor,
+    color,
+  };
+}
+
+/**
+ * Determines the human-readable badge text for a model status entry.
+ */
+function getStatusBadgeLabel(item: ModelConfigStatus): string {
+  if (item.configured) {
+    return 'Ready';
+  }
+  if (item.issueCode) {
+    return item.issueCode;
+  }
+  return 'Not Configured';
+}
+
+/**
+ * Formats the display label for a model card, prefixing its brand name when known.
+ */
+function formatModelTitle(item: ModelConfigStatus): React.ReactNode {
+  let brandPrefix = '';
+  if (item.brandName) {
+    brandPrefix = `${item.brandName} — `;
+  }
+
+  let modelName = item.rawId;
+  if (item.model) {
+    modelName = item.model;
+  }
+
+  return (
+    <strong style={{ color: '#0f172a' }}>
+      {brandPrefix}
+      <code>{modelName}</code>
+    </strong>
+  );
+}
+
+/**
+ * Renders a single model status diagnostic card.
+ */
+function renderModelCard(item: ModelConfigStatus, idx: number): React.ReactNode {
+  const showDiagnosticDetails = !item.configured && (item.reason || item.suggestion);
+
+  return (
+    <div
+      key={`${item.rawId}-${idx}`}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '2px',
+        padding: '8px 10px',
+        borderRadius: '6px',
+        backgroundColor: '#ffffff',
+        border: getModelCardBorder(item.configured),
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '8px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span style={{ color: '#64748b', fontWeight: 600 }}>#{idx + 1}</span>
+          {formatModelTitle(item)}
+        </div>
+        <span style={getStatusBadgeStyle(item.configured)}>{getStatusBadgeLabel(item)}</span>
+      </div>
+
+      {showDiagnosticDetails && (
+        <div style={{ color: '#78350f', fontSize: '0.76rem', marginTop: '2px' }}>
+          {item.reason} {item.suggestion}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * Collapsible panel listing all curated backend models in priority order along with
  * readiness status and specific configuration diagnostics for unconfigured entries.
  */
@@ -27,6 +168,10 @@ export const ModelStatusPanel: React.FC<ModelStatusPanelProps> = ({
   error,
   onRefresh,
 }) => {
+  const configuredModels = models.filter((model) => {
+    return model.configured;
+  });
+
   return (
     <div
       style={{
@@ -46,7 +191,7 @@ export const ModelStatusPanel: React.FC<ModelStatusPanelProps> = ({
         }}
       >
         <div style={{ fontWeight: 600, color: '#1e293b' }}>
-          Configured LLM Priority Chain ({models.filter((m) => m.configured).length}/{models.length} ready)
+          Configured LLM Priority Chain ({configuredModels.length}/{models.length} ready)
         </div>
         <button
           onClick={onRefresh}
@@ -58,10 +203,10 @@ export const ModelStatusPanel: React.FC<ModelStatusPanelProps> = ({
             border: '1px solid #cbd5e1',
             backgroundColor: '#ffffff',
             color: '#334155',
-            cursor: isLoading ? 'not-allowed' : 'pointer',
+            cursor: getRefreshButtonCursor(isLoading),
           }}
         >
-          {isLoading ? 'Refreshing...' : '↻ Refresh'}
+          {getRefreshButtonLabel(isLoading)}
         </button>
       </div>
 
@@ -87,56 +232,7 @@ export const ModelStatusPanel: React.FC<ModelStatusPanelProps> = ({
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-        {models.map((item, idx) => (
-          <div
-            key={`${item.rawId}-${idx}`}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '2px',
-              padding: '8px 10px',
-              borderRadius: '6px',
-              backgroundColor: '#ffffff',
-              border: item.configured ? '1px solid #bbf7d0' : '1px solid #fde68a',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '8px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span style={{ color: '#64748b', fontWeight: 600 }}>#{idx + 1}</span>
-                <strong style={{ color: '#0f172a' }}>
-                  {item.brandName ? `${item.brandName} — ` : ''}
-                  <code>{item.model ?? item.rawId}</code>
-                </strong>
-              </div>
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  fontWeight: 600,
-                  padding: '2px 7px',
-                  borderRadius: '999px',
-                  backgroundColor: item.configured ? '#dcfce7' : '#fef3c7',
-                  color: item.configured ? '#166534' : '#92400e',
-                }}
-              >
-                {item.configured ? 'Ready' : item.issueCode || 'Not Configured'}
-              </span>
-            </div>
-
-            {!item.configured && (item.reason || item.suggestion) && (
-              <div style={{ color: '#78350f', fontSize: '0.76rem', marginTop: '2px' }}>
-                {item.reason} {item.suggestion}
-              </div>
-            )}
-          </div>
-        ))}
+        {models.map((item, idx) => renderModelCard(item, idx))}
       </div>
     </div>
   );

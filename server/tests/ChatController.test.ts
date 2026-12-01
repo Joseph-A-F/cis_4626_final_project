@@ -1,6 +1,15 @@
 /**
  * @file ChatController.test.ts
  * @description Integration tests for ChatController HTTP endpoints and streaming SSE behavior.
+ *
+ * Purpose:
+ * Verifies that `ChatController` routes (`/api/chat`, `/api/chat/stream`, `/api/chat/models`,
+ * and `/api/chat/mock-temp`) validate inputs, format JSON/SSE responses, and delegate to `IChatService`.
+ *
+ * How it accomplishes this:
+ * 1. Defines an in-memory `StubChatService` implementing `IChatService` with controllable failover behavior.
+ * 2. Mounts `ChatController` inside `ServerApp` and exercises each route with `supertest`.
+ * 3. Asserts HTTP status codes, JSON envelopes, and SSE event sequences.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -23,6 +32,9 @@ class StubChatService implements IChatService {
     _messages: ChatInputMessage[],
     callbacks: StreamExecutionCallbacks
   ): Promise<StreamExecutionResult> {
+    const currentDate = new Date();
+    const timestamp = currentDate.toISOString();
+
     callbacks.onStatus?.({
       providerId: 'gemini',
       brandName: 'Google Gemini',
@@ -31,16 +43,19 @@ class StubChatService implements IChatService {
       message: 'Waiting for response from Google Gemini (gemini-2.5-flash)...',
       elapsedMs: 0,
       timeoutMs: 20000,
-      timestamp: new Date().toISOString(),
+      timestamp,
     });
 
+    const failoverHistory = [];
     if (this.failFirst) {
-      callbacks.onFailover?.({
+      const failoverEvent = {
         failedProvider: 'OpenAI',
         error: 'Rate limit exceeded',
-        timestamp: new Date().toISOString(),
+        timestamp,
         nextProvider: 'Google Gemini',
-      });
+      };
+      failoverHistory.push(failoverEvent);
+      callbacks.onFailover?.(failoverEvent);
     }
 
     callbacks.onMeta?.({
@@ -61,16 +76,7 @@ class StubChatService implements IChatService {
         brandColor: '#1a73e8',
         model: 'gemini-2.5-flash',
       },
-      failoverHistory: this.failFirst
-        ? [
-            {
-              failedProvider: 'OpenAI',
-              error: 'Rate limit exceeded',
-              timestamp: new Date().toISOString(),
-              nextProvider: 'Google Gemini',
-            },
-          ]
-        : [],
+      failoverHistory,
     };
   }
 
@@ -105,12 +111,12 @@ describe('ChatController Integration Tests', () => {
   });
 
   it('POST /api/chat should return 200 OK with success JSON envelope', async () => {
-    const response = await request(serverApp.getApp())
-      .post('/api/chat')
-      .send({
-        messages: [{ role: 'user', content: 'Help with my resume' }],
-      })
-      .expect(200);
+    const httpRequest = request(serverApp.getApp());
+    const pendingPost = httpRequest.post('/api/chat');
+    const pendingBody = pendingPost.send({
+      messages: [{ role: 'user', content: 'Help with my resume' }],
+    });
+    const response = await pendingBody.expect(200);
 
     expect(response.body.success).toBe(true);
     expect(response.body.data.content).toBe('Hello world');
@@ -118,10 +124,10 @@ describe('ChatController Integration Tests', () => {
   });
 
   it('POST /api/chat should reject invalid body with 400 Bad Request', async () => {
-    const response = await request(serverApp.getApp())
-      .post('/api/chat')
-      .send({})
-      .expect(400);
+    const httpRequest = request(serverApp.getApp());
+    const pendingPost = httpRequest.post('/api/chat');
+    const pendingBody = pendingPost.send({});
+    const response = await pendingBody.expect(400);
 
     expect(response.body.success).toBe(false);
     expect(response.body.error).toContain('messages');
@@ -130,13 +136,13 @@ describe('ChatController Integration Tests', () => {
   it('POST /api/chat/stream should return text/event-stream with failover, meta, token, and done events', async () => {
     stubService.failFirst = true;
 
-    const response = await request(serverApp.getApp())
-      .post('/api/chat/stream')
-      .send({
-        messages: [{ role: 'user', content: 'Test stream' }],
-      })
-      .expect('Content-Type', /text\/event-stream/)
-      .expect(200);
+    const httpRequest = request(serverApp.getApp());
+    const pendingPost = httpRequest.post('/api/chat/stream');
+    const pendingBody = pendingPost.send({
+      messages: [{ role: 'user', content: 'Test stream' }],
+    });
+    const pendingHeaderCheck = pendingBody.expect('Content-Type', /text\/event-stream/);
+    const response = await pendingHeaderCheck.expect(200);
 
     const raw = response.text;
     expect(raw).toContain('event: status');
@@ -149,18 +155,18 @@ describe('ChatController Integration Tests', () => {
   });
 
   it('DELETE /api/chat/mock-temp should trigger cleanup and return 200', async () => {
-    const response = await request(serverApp.getApp())
-      .delete('/api/chat/mock-temp')
-      .expect(200);
+    const httpRequest = request(serverApp.getApp());
+    const pendingDelete = httpRequest.delete('/api/chat/mock-temp');
+    const response = await pendingDelete.expect(200);
 
     expect(response.body.success).toBe(true);
     expect(stubService.cleanedUp).toBe(true);
   });
 
   it('GET /api/chat/models should return model configuration diagnostics', async () => {
-    const response = await request(serverApp.getApp())
-      .get('/api/chat/models')
-      .expect(200);
+    const httpRequest = request(serverApp.getApp());
+    const pendingGet = httpRequest.get('/api/chat/models');
+    const response = await pendingGet.expect(200);
 
     expect(response.body.success).toBe(true);
     expect(response.body.data.models).toHaveLength(1);

@@ -1,6 +1,14 @@
 /**
  * @file providerThemes.test.ts
  * @description Unit tests validating provider branding themes, string ID normalization, and inline SVG icons.
+ *
+ * Purpose:
+ * Ensures that `normalizeProviderId()` and `getProviderTheme()` consistently map canonical IDs,
+ * `<provider>:<model>` strings, aliases, and unknown values to the expected visual themes.
+ *
+ * How it accomplishes this:
+ * Exercises `getProviderTheme()` and `normalizeProviderId()` across all supported providers,
+ * common aliases, and fallback cases, asserting colors, brand names, and SVG data URIs.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -56,8 +64,11 @@ describe('Provider Branding Themes Unit Tests', () => {
     expect(normalizeProviderId('claude:claude-3-7-sonnet-latest')).toBe('anthropic');
     expect(normalizeProviderId('local')).toBe('mock');
 
-    expect(getProviderTheme('gemini:gemini-2.5-flash').id).toBe('gemini');
-    expect(getProviderTheme('claude:claude-sonnet-4-5').id).toBe('anthropic');
+    const geminiTheme = getProviderTheme('gemini:gemini-2.5-flash');
+    expect(geminiTheme.id).toBe('gemini');
+
+    const anthropicTheme = getProviderTheme('claude:claude-sonnet-4-5');
+    expect(anthropicTheme.id).toBe('anthropic');
   });
 
   it('should fall back to default theme for unknown or empty provider ID', () => {

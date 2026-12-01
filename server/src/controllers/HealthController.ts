@@ -19,10 +19,16 @@ import { BaseController } from './BaseController.js';
 import { HealthService } from '../services/HealthService.js';
 import { ConfigService } from '../core/ConfigService.js';
 
+/**
+ * HTTP controller serving system health diagnostics under `/api/health`.
+ */
 export class HealthController extends BaseController {
   private readonly healthService: HealthService;
   private readonly configService: ConfigService;
 
+  /**
+   * Initializes the controller with injected health and configuration services and binds routes.
+   */
   constructor(
     healthService: HealthService = new HealthService(),
     configService: ConfigService = ConfigService.getInstance()
@@ -33,10 +39,16 @@ export class HealthController extends BaseController {
     this.initRoutes();
   }
 
+  /**
+   * Registers the `GET /` health check route on the controller router.
+   */
   protected initRoutes(): void {
     this.router.get('/', this.getHealth.bind(this));
   }
 
+  /**
+   * Computes current server uptime and environment metadata and responds with HTTP 200 OK.
+   */
   public getHealth(_req: Request, res: Response): void {
     const status = this.healthService.getHealthStatus(this.configService.nodeEnv);
     this.sendSuccess(res, status);

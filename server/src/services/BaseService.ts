@@ -11,7 +11,13 @@
  * message with the concrete service class name, establishing consistent logging patterns without boilerplate.
  */
 
+/**
+ * Layer Supertype base class providing shared logging utilities for backend domain services.
+ */
 export abstract class BaseService {
+  /**
+   * Prints a contextual log line prefixed with the concrete subclass name.
+   */
   protected log(message: string): void {
     console.log(`[${this.constructor.name}] ${message}`);
   }

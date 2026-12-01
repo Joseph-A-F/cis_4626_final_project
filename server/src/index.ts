@@ -28,7 +28,9 @@ chatService.logConfigurationReport();
 serverApp.registerController(new HealthController());
 serverApp.registerController(new ChatController(chatService));
 
-serverApp.start().catch((err) => {
+// Start the HTTP server and exit cleanly with a diagnostic log if binding fails.
+const startPromise = serverApp.start();
+startPromise.catch((err) => {
   console.error('[ServerApp] Failed to start server:', err);
   process.exit(1);
 });

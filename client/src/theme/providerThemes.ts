@@ -2,8 +2,20 @@
  * @file providerThemes.ts
  * @description Theme styling registry mapping AI provider string IDs to their distinctive
  * brand identities, colors, inline SVG icons, and emoji fallbacks.
+ *
+ * Purpose:
+ * Gives the chat UI consistent per-provider visual identity (colors, badges, and icons)
+ * regardless of whether a provider identifier includes a model suffix or alias.
+ *
+ * How it accomplishes this:
+ * 1. Defines `PROVIDER_THEMES` with brand palettes and inline SVG data URIs per canonical provider.
+ * 2. Normalizes `<provider>:<model>` strings and aliases via `normalizeProviderId()`.
+ * 3. Returns the matching theme or `DEFAULT_THEME` via `getProviderTheme()`.
  */
 
+/**
+ * Visual styling and brand icon definition for an AI provider.
+ */
 export interface ProviderTheme {
   id: string;
   brandName: string;
@@ -17,6 +29,9 @@ export interface ProviderTheme {
   svgDataUri: string;
 }
 
+/**
+ * Encodes an inline SVG string as a UTF-8 `data:image/svg+xml` URI for `<img>` rendering.
+ */
 function toSvgDataUri(svg: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
@@ -33,6 +48,9 @@ const MOCK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" wi
 
 const DEFAULT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#4b5563" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M9.5 15a3.5 3.5 0 0 0 5 0"/></svg>`;
 
+/**
+ * Canonical themes keyed by normalized provider identifier.
+ */
 export const PROVIDER_THEMES: Record<string, ProviderTheme> = {
   gemini: {
     id: 'gemini',
@@ -96,6 +114,9 @@ export const PROVIDER_THEMES: Record<string, ProviderTheme> = {
   },
 };
 
+/**
+ * Fallback theme used when a provider ID is absent or unrecognized.
+ */
 const DEFAULT_THEME: ProviderTheme = {
   id: 'default',
   brandName: 'AI Assistant',
@@ -109,6 +130,9 @@ const DEFAULT_THEME: ProviderTheme = {
   svgDataUri: toSvgDataUri(DEFAULT_SVG),
 };
 
+/**
+ * Lookup mapping common provider aliases to canonical theme keys.
+ */
 const PROVIDER_ID_ALIASES: Record<string, string> = {
   gemini: 'gemini',
   google: 'gemini',
@@ -133,8 +157,19 @@ export function normalizeProviderId(providerId?: string): string {
   if (!providerId) {
     return 'default';
   }
-  const base = providerId.split(':')[0].toLowerCase().trim();
-  return PROVIDER_ID_ALIASES[base] || base || 'default';
+
+  const segments = providerId.split(':');
+  const rawPrefix = segments[0];
+  const lowercasePrefix = rawPrefix.toLowerCase();
+  const base = lowercasePrefix.trim();
+
+  if (PROVIDER_ID_ALIASES[base]) {
+    return PROVIDER_ID_ALIASES[base];
+  }
+  if (base) {
+    return base;
+  }
+  return 'default';
 }
 
 /**
@@ -145,5 +180,8 @@ export function normalizeProviderId(providerId?: string): string {
  */
 export function getProviderTheme(providerId?: string): ProviderTheme {
   const key = normalizeProviderId(providerId);
-  return PROVIDER_THEMES[key] || DEFAULT_THEME;
+  if (PROVIDER_THEMES[key]) {
+    return PROVIDER_THEMES[key];
+  }
+  return DEFAULT_THEME;
 }

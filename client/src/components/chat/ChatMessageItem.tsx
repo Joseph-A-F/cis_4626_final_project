@@ -1,18 +1,107 @@
 /**
  * @file ChatMessageItem.tsx
- * @description Renders individual chat message bubbles. Styles assistant responses
- * with distinctive branding colors, borders, and badges reflecting the active AI provider.
+ * @description Renders individual chat message bubbles with provider-specific branding.
+ *
+ * Purpose:
+ * Visually distinguishes user prompts from assistant responses and dynamically styles
+ * assistant bubbles using the active AI provider's theme colors and badge.
+ *
+ * How it accomplishes this:
+ * 1. Renders right-aligned blue bubbles for user messages.
+ * 2. Looks up the provider's `ProviderTheme` via `getProviderTheme()` for assistant messages.
+ * 3. Uses `renderAssistantContent()` with explicit `if/else` branches to display wait notices,
+ *    streaming cursors, or completed response text.
  */
 
 import React from 'react';
 import { ChatMessage } from '../../types/chat';
-import { getProviderTheme } from '../../theme/providerThemes';
+import { getProviderTheme, ProviderTheme } from '../../theme/providerThemes';
 import { ProviderBadge } from './ProviderBadge';
 
+/**
+ * Props for `ChatMessageItem`.
+ */
 interface ChatMessageItemProps {
   message: ChatMessage;
 }
 
+/**
+ * Renders the body of an assistant message bubble, switching cleanly between
+ * initial wait notices and streamed/completed text.
+ */
+function renderAssistantContent(message: ChatMessage, theme: ProviderTheme): React.ReactNode {
+  if (!message.content && message.isStreaming) {
+    let waitText = 'Waiting for response...';
+    if (message.statusMessage) {
+      waitText = message.statusMessage;
+    }
+
+    return (
+      <div
+        className="chat-wait-notice"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          color: '#4b5563',
+          fontSize: '0.86rem',
+          fontStyle: 'italic',
+        }}
+      >
+        <span>⏳</span>
+        <span>{waitText}</span>
+        <span
+          className="streaming-cursor"
+          style={{
+            display: 'inline-block',
+            width: '7px',
+            height: '14px',
+            backgroundColor: theme.primaryColor,
+            verticalAlign: 'middle',
+            animation: 'blink 1s infinite',
+          }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {message.content}
+      {message.isStreaming && (
+        <span
+          className="streaming-cursor"
+          style={{
+            display: 'inline-block',
+            width: '7px',
+            height: '14px',
+            backgroundColor: theme.primaryColor,
+            marginLeft: '4px',
+            verticalAlign: 'middle',
+            animation: 'blink 1s infinite',
+          }}
+        />
+      )}
+      {message.isStreaming && message.statusMessage && (
+        <div
+          className="chat-wait-notice"
+          style={{
+            marginTop: '8px',
+            fontSize: '0.78rem',
+            color: '#6b7280',
+            fontStyle: 'italic',
+          }}
+        >
+          ⏳ {message.statusMessage}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Renders a single user or assistant message row inside the chat history list.
+ */
 export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({ message }) => {
   const isUser = message.role === 'user';
   const theme = getProviderTheme(message.provider?.id);
@@ -57,7 +146,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({ message }) => 
     );
   }
 
-  // Assistant Message styled dynamically according to the provider branding
+  // Assistant message styled dynamically according to the active AI provider theme.
   return (
     <div
       className="chat-message-row assistant-row"
@@ -76,7 +165,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({ message }) => 
           padding: '12px 16px',
           borderRadius: '16px 16px 16px 2px',
           border: `1.5px solid ${theme.borderColor}`,
-          boxShadow: `0 2px 8px rgba(0, 0, 0, 0.05)`,
+          boxShadow: '0 2px 8px rgba(0, 0, 0, 0.05)',
           wordBreak: 'break-word',
           position: 'relative',
         }}
@@ -97,9 +186,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({ message }) => 
             brandName={message.provider?.brandName}
             model={message.provider?.model}
           />
-          <span style={{ fontSize: '0.7rem', color: '#6b7280' }}>
-            {message.timestamp}
-          </span>
+          <span style={{ fontSize: '0.7rem', color: '#6b7280' }}>{message.timestamp}</span>
         </div>
 
         <div
@@ -110,64 +197,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({ message }) => 
             color: '#111827',
           }}
         >
-          {!message.content && message.isStreaming ? (
-            <div
-              className="chat-wait-notice"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                color: '#4b5563',
-                fontSize: '0.86rem',
-                fontStyle: 'italic',
-              }}
-            >
-              <span>⏳</span>
-              <span>{message.statusMessage || 'Waiting for response...'}</span>
-              <span
-                className="streaming-cursor"
-                style={{
-                  display: 'inline-block',
-                  width: '7px',
-                  height: '14px',
-                  backgroundColor: theme.primaryColor,
-                  verticalAlign: 'middle',
-                  animation: 'blink 1s infinite',
-                }}
-              />
-            </div>
-          ) : (
-            <>
-              {message.content}
-              {message.isStreaming && (
-                <span
-                  className="streaming-cursor"
-                  style={{
-                    display: 'inline-block',
-                    width: '7px',
-                    height: '14px',
-                    backgroundColor: theme.primaryColor,
-                    marginLeft: '4px',
-                    verticalAlign: 'middle',
-                    animation: 'blink 1s infinite',
-                  }}
-                />
-              )}
-              {message.isStreaming && message.statusMessage && (
-                <div
-                  className="chat-wait-notice"
-                  style={{
-                    marginTop: '8px',
-                    fontSize: '0.78rem',
-                    color: '#6b7280',
-                    fontStyle: 'italic',
-                  }}
-                >
-                  ⏳ {message.statusMessage}
-                </div>
-              )}
-            </>
-          )}
+          {renderAssistantContent(message, theme)}
         </div>
       </div>
     </div>

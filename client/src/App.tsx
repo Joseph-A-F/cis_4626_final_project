@@ -2,6 +2,15 @@
  * @file App.tsx
  * @description Root UI view component integrating the system health monitor and the
  * interactive chatbot window with multi-provider LangChain failover.
+ *
+ * Purpose:
+ * Renders the top-level application layout, checks backend server connectivity on mount,
+ * and hosts the primary `ChatWindow` workspace.
+ *
+ * How it accomplishes this:
+ * 1. Uses `HealthService` inside an async `useEffect` (with cancellation guard) to check `/api/health`.
+ * 2. Exposes a manual retry handler (`handlePingBackend`) for re-checking connectivity on demand.
+ * 3. Renders explicit `if/else` helper functions for button labels, cursor styles, and status panels.
  */
 
 import { useEffect, useState } from 'react';
@@ -10,27 +19,121 @@ import { ChatWindow } from './components/chat/ChatWindow';
 
 const healthService = new HealthService();
 
+/**
+ * Extracts a human-readable error message from an unknown thrown value.
+ */
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  return fallback;
+}
+
+/**
+ * Root React component rendering the application header, system connectivity card, and chat panel.
+ */
 export function App() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
-  const fetchHealth = async () => {
+  /**
+   * Manually triggers a backend health ping when the user clicks "Ping Backend Again".
+   */
+  const handlePingBackend = async () => {
     setLoading(true);
     setError(null);
     try {
       const data = await healthService.checkHealth();
       setHealth(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to connect to backend server');
+      setError(extractErrorMessage(err, 'Failed to connect to backend server'));
     } finally {
       setLoading(false);
     }
   };
 
+  // Check backend health once on initial mount, guarding against state updates after unmount.
   useEffect(() => {
-    fetchHealth();
+    let isCancelled = false;
+
+    async function loadInitialHealth() {
+      try {
+        const data = await healthService.checkHealth();
+        if (!isCancelled) {
+          setHealth(data);
+          setError(null);
+        }
+      } catch (err) {
+        if (!isCancelled) {
+          setError(extractErrorMessage(err, 'Failed to connect to backend server'));
+        }
+      } finally {
+        if (!isCancelled) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadInitialHealth();
+    return () => {
+      isCancelled = true;
+    };
   }, []);
+
+  /**
+   * Determines the CSS cursor style for the health check retry button.
+   */
+  function getPingButtonCursor(): string {
+    if (loading) {
+      return 'not-allowed';
+    }
+    return 'pointer';
+  }
+
+  /**
+   * Determines the label displayed on the health check retry button.
+   */
+  function getPingButtonLabel(): string {
+    if (loading) {
+      return 'Pinging Server...';
+    }
+    return 'Ping Backend Again';
+  }
+
+  /**
+   * Renders the backend connectivity badge and environment details using explicit `if/else` branches.
+   */
+  function renderBackendStatus() {
+    if (loading) {
+      return <span className="badge badge-loading">Connecting...</span>;
+    }
+
+    if (health) {
+      return (
+        <div>
+          <span className="badge badge-online">Connected (HTTP 200 OK)</span>
+          <p style={{ fontSize: '0.85rem', color: '#4b5563', margin: '0.4rem 0 0.2rem 0' }}>
+            <strong>Environment:</strong> {health.environment} | <strong>Uptime:</strong>{' '}
+            {health.uptimeSeconds}s
+          </p>
+        </div>
+      );
+    }
+
+    if (error) {
+      return (
+        <div>
+          <span className="badge badge-error">Disconnected</span>
+          <p style={{ fontSize: '0.8rem', color: '#dc2626', marginTop: '0.4rem', marginBottom: 0 }}>
+            {error}
+          </p>
+        </div>
+      );
+    }
+
+    return null;
+  }
 
   return (
     <div style={{ maxWidth: '960px', margin: '0 auto', padding: '1.5rem' }}>
@@ -45,10 +148,17 @@ export function App() {
 
       {/* Connectivity & System Health Status */}
       <div className="card" style={{ marginBottom: '1.5rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: '0.75rem',
+          }}
+        >
           <h2 style={{ fontSize: '1rem', margin: 0, color: '#374151' }}>System Status</h2>
           <button
-            onClick={fetchHealth}
+            onClick={handlePingBackend}
             disabled={loading}
             style={{
               fontSize: '0.75rem',
@@ -56,10 +166,10 @@ export function App() {
               borderRadius: '6px',
               border: '1px solid #d1d5db',
               backgroundColor: '#f9fafb',
-              cursor: loading ? 'not-allowed' : 'pointer',
+              cursor: getPingButtonCursor(),
             }}
           >
-            {loading ? 'Pinging Server...' : 'Ping Backend Again'}
+            {getPingButtonLabel()}
           </button>
         </div>
 
@@ -74,23 +184,7 @@ export function App() {
 
           <div className="status-item">
             <h3>Backend (Server)</h3>
-            {loading && <span className="badge badge-loading">Connecting...</span>}
-            {!loading && health && (
-              <div>
-                <span className="badge badge-online">Connected (HTTP 200 OK)</span>
-                <p style={{ fontSize: '0.85rem', color: '#4b5563', margin: '0.4rem 0 0.2rem 0' }}>
-                  <strong>Environment:</strong> {health.environment} | <strong>Uptime:</strong> {health.uptimeSeconds}s
-                </p>
-              </div>
-            )}
-            {!loading && error && (
-              <div>
-                <span className="badge badge-error">Disconnected</span>
-                <p style={{ fontSize: '0.8rem', color: '#dc2626', marginTop: '0.4rem', marginBottom: 0 }}>
-                  {error}
-                </p>
-              </div>
-            )}
+            {renderBackendStatus()}
           </div>
         </div>
       </div>
