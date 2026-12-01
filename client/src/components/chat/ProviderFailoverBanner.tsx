@@ -7,12 +7,18 @@
 import React from 'react';
 import { FailoverNotice } from '../../types/chat';
 
+/**
+ * Props for the `ProviderFailoverBanner` component.
+ */
 interface ProviderFailoverBannerProps {
   notices: FailoverNotice[];
   onDismiss: (index: number) => void;
   onClearAll: () => void;
 }
 
+/**
+ * Renders dismissible alert banners for model failover events and diagnostic hints.
+ */
 export const ProviderFailoverBanner: React.FC<ProviderFailoverBannerProps> = ({
   notices,
   onDismiss,
@@ -61,6 +67,11 @@ export const ProviderFailoverBanner: React.FC<ProviderFailoverBannerProps> = ({
                   {notice.error}
                 </code>
               </div>
+              {notice.diagnosis && (
+                <div style={{ marginTop: '3px', color: '#92400e', fontWeight: 500 }}>
+                  💡 {notice.diagnosis}
+                </div>
+              )}
               {notice.nextProvider && (
                 <div style={{ marginTop: '2px', color: '#78350f' }}>
                   ↳ Automatically switching to: <strong>{notice.nextProvider}</strong>

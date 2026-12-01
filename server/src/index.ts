@@ -16,13 +16,17 @@
 import { ServerApp } from './core/ServerApp.js';
 import { HealthController } from './controllers/HealthController.js';
 import { ChatController } from './controllers/ChatController.js';
+import { ChatService } from './services/ChatService.js';
 import { ConfigService } from './core/ConfigService.js';
 
 const config = ConfigService.getInstance();
 const serverApp = new ServerApp(config);
+const chatService = new ChatService(config);
+
+chatService.logConfigurationReport();
 
 serverApp.registerController(new HealthController());
-serverApp.registerController(new ChatController());
+serverApp.registerController(new ChatController(chatService));
 
 serverApp.start().catch((err) => {
   console.error('[ServerApp] Failed to start server:', err);

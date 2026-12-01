@@ -10,12 +10,14 @@ interface ChatInputProps {
   onSendMessage: (content: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  loadingLabel?: string;
 }
 
 export const ChatInput: React.FC<ChatInputProps> = ({
   onSendMessage,
   disabled = false,
   placeholder = 'Ask about your resume, paste a job posting, or request suggestions...',
+  loadingLabel = 'Waiting...',
 }) => {
   const [text, setText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -116,7 +118,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             <span className="spinner" style={{ display: 'inline-block', animation: 'spin 1s linear infinite' }}>
               ⏳
             </span>
-            <span>Thinking...</span>
+            <span>{loadingLabel}</span>
           </>
         ) : (
           <>

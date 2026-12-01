@@ -1,8 +1,7 @@
 /**
  * @file ProviderBadge.tsx
- * @description Renders a pill badge reflecting the current AI provider's brand identity and icon.
- * Dynamically loads the provider's SVG icon from the server's cached temporary directory endpoint,
- * gracefully falling back to the brand emoji/icon if offline or unavailable.
+ * @description Renders a pill badge reflecting the current AI provider's brand identity and icon,
+ * determined directly from the provider string identifier with inline SVG rendering.
  */
 
 import React, { useState } from 'react';
@@ -23,10 +22,6 @@ export const ProviderBadge: React.FC<ProviderBadgeProps> = ({
   const displayName = brandName || theme.brandName;
   const [svgError, setSvgError] = useState(false);
 
-  const iconEndpoint = providerId
-    ? `http://localhost:3001/api/chat/icons/${providerId.toLowerCase().trim()}`
-    : null;
-
   return (
     <div
       className="provider-badge"
@@ -45,9 +40,9 @@ export const ProviderBadge: React.FC<ProviderBadgeProps> = ({
       }}
       title={`Active Model: ${model || theme.id}`}
     >
-      {iconEndpoint && !svgError ? (
+      {!svgError ? (
         <img
-          src={iconEndpoint}
+          src={theme.svgDataUri}
           alt=""
           aria-hidden="true"
           onError={() => setSvgError(true)}

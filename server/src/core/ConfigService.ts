@@ -15,8 +15,18 @@
 
 import dotenv from 'dotenv';
 import path from 'path';
+import { fileURLToPath } from 'url';
 
-dotenv.config();
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const envSearchPaths = [
+  path.resolve(process.cwd(), '.env'),
+  path.resolve(currentDir, '../../.env'),
+  path.resolve(currentDir, '../../../.env'),
+];
+
+for (const envPath of envSearchPaths) {
+  dotenv.config({ path: envPath });
+}
 
 export class ConfigService {
   /**
@@ -45,19 +55,9 @@ export class ConfigService {
   public readonly geminiApiKey?: string;
 
   /**
-   * Model identifier for Google Gemini (defaults to 'gemini-2.5-flash').
-   */
-  public readonly geminiModel: string;
-
-  /**
    * API Key for OpenAI models.
    */
   public readonly openaiApiKey?: string;
-
-  /**
-   * Model identifier for OpenAI (defaults to 'gpt-4o-mini').
-   */
-  public readonly openaiModel: string;
 
   /**
    * API Key for Anthropic Claude models.
@@ -65,25 +65,9 @@ export class ConfigService {
   public readonly anthropicApiKey?: string;
 
   /**
-   * Model identifier for Anthropic Claude (defaults to 'claude-3-7-sonnet-latest').
+   * Base URL for local Ollama instances (when configured in environment).
    */
-  public readonly anthropicModel: string;
-
-  /**
-   * Base URL for local Ollama instances (defaults to http://localhost:11434).
-   */
-  public readonly ollamaBaseUrl: string;
-
-  /**
-   * Model identifier for local Ollama (defaults to 'llama3.3').
-   */
-  public readonly ollamaModel: string;
-
-  /**
-   * Prioritized list of LLM provider keys for the failover chain.
-   * Defaults to: ['gemini', 'openai', 'anthropic', 'mock']
-   */
-  public readonly providerChain: string[];
+  public readonly ollamaBaseUrl?: string;
 
   /**
    * Temporary runtime directory path for local/mock data, which can be deleted at runtime.
@@ -91,9 +75,19 @@ export class ConfigService {
   public readonly mockTempDir: string;
 
   /**
-   * Temporary directory path where fetched provider SVG icons are saved and cached.
+   * Maximum milliseconds to wait for an upstream LLM response or next streamed chunk before timing out.
    */
-  public readonly iconsTempDir: string;
+  public readonly llmRequestTimeoutMs: number;
+
+  /**
+   * Interval in milliseconds between progress/wait notices while waiting on an upstream LLM response.
+   */
+  public readonly llmWaitNoticeIntervalMs: number;
+
+  /**
+   * Number of internal LangChain retries per model before failing over to the next model in the chain.
+   */
+  public readonly llmMaxRetries: number;
 
   /**
    * Private constructor to enforce the Singleton pattern.
@@ -104,30 +98,39 @@ export class ConfigService {
     this.corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
     this.nodeEnv = process.env.NODE_ENV || 'development';
 
-    this.geminiApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-    this.geminiModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-    this.openaiApiKey = process.env.OPENAI_API_KEY;
-    this.openaiModel = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-    this.anthropicApiKey = process.env.ANTHROPIC_API_KEY;
-    this.anthropicModel =
-      process.env.ANTHROPIC_MODEL || 'claude-3-7-sonnet-latest';
-    this.ollamaBaseUrl = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
-    this.ollamaModel = process.env.OLLAMA_MODEL || 'llama3.3';
-
-    const rawChain = process.env.LLM_PROVIDER_CHAIN;
-    this.providerChain = rawChain
-      ? rawChain.split(',').map((p) => p.trim().toLowerCase())
-      : ['gemini', 'openai', 'anthropic', 'mock'];
+    this.geminiApiKey =
+      process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim() || undefined;
+    this.openaiApiKey = process.env.OPENAI_API_KEY?.trim() || undefined;
+    this.anthropicApiKey = process.env.ANTHROPIC_API_KEY?.trim() || undefined;
+    this.ollamaBaseUrl = process.env.OLLAMA_BASE_URL?.trim() || undefined;
 
     this.mockTempDir = path.resolve(
       process.cwd(),
       process.env.MOCK_TEMP_DIR || 'temp/mock_runtime'
     );
 
-    this.iconsTempDir = path.resolve(
-      process.cwd(),
-      process.env.ICONS_TEMP_DIR || 'temp/icons'
+    this.llmRequestTimeoutMs = ConfigService.parsePositiveInt(
+      process.env.LLM_REQUEST_TIMEOUT_MS,
+      20000
     );
+    this.llmWaitNoticeIntervalMs = ConfigService.parsePositiveInt(
+      process.env.LLM_WAIT_NOTICE_INTERVAL_MS,
+      3000
+    );
+    this.llmMaxRetries = ConfigService.parseNonNegativeInt(
+      process.env.LLM_MAX_RETRIES,
+      0
+    );
+  }
+
+  private static parsePositiveInt(raw: string | undefined, fallback: number): number {
+    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  }
+
+  private static parseNonNegativeInt(raw: string | undefined, fallback: number): number {
+    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
   }
 
   /**

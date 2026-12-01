@@ -6,7 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ChatService } from '../src/services/ChatService';
 import { ConfigService } from '../src/core/ConfigService';
-import { FailoverNotice, ProviderMetadata } from '../src/types/chat';
+import { FailoverNotice, ProviderMetadata, StreamStatusNotice } from '../src/types/chat';
 
 describe('ChatService Client Unit Tests', () => {
   let chatService: ChatService;
@@ -17,8 +17,9 @@ describe('ChatService Client Unit Tests', () => {
     vi.restoreAllMocks();
   });
 
-  it('should parse streaming SSE tokens, metadata, failover alerts, and done events', async () => {
+  it('should parse streaming SSE status, tokens, metadata, failover alerts, and done events', async () => {
     const ssePayload = [
+      'event: status\ndata: {"providerId":"gemini","brandName":"Google Gemini","model":"gemini-3.8-flash","phase":"waiting","message":"Waiting for response from Google Gemini (gemini-3.8-flash)...","elapsedMs":3000,"timeoutMs":20000,"timestamp":"2026-12-01T00:00:00.000Z"}\n\n',
       'event: failover\ndata: {"failedProvider":"OpenAI","error":"Rate limit reached","nextProvider":"Google Gemini"}\n\n',
       'event: meta\ndata: {"id":"gemini","brandName":"Google Gemini","brandColor":"#1a73e8","model":"gemini-1.5-flash"}\n\n',
       'event: token\ndata: {"chunk":"Hello"}\n\n',
@@ -41,6 +42,7 @@ describe('ChatService Client Unit Tests', () => {
       })
     );
 
+    const receivedStatuses: StreamStatusNotice[] = [];
     const receivedTokens: string[] = [];
     let receivedMeta: ProviderMetadata | null = null;
     const receivedFailovers: FailoverNotice[] = [];
@@ -49,6 +51,7 @@ describe('ChatService Client Unit Tests', () => {
     await chatService.streamMessage(
       [{ role: 'user', content: 'Test message' }],
       {
+        onStatus: (s) => receivedStatuses.push(s),
         onToken: (t) => receivedTokens.push(t),
         onMeta: (m) => {
           receivedMeta = m;
@@ -59,6 +62,10 @@ describe('ChatService Client Unit Tests', () => {
         },
       }
     );
+
+    expect(receivedStatuses).toHaveLength(1);
+    expect(receivedStatuses[0].model).toBe('gemini-3.8-flash');
+    expect(receivedStatuses[0].phase).toBe('waiting');
 
     expect(receivedFailovers.length).toBe(1);
     expect(receivedFailovers[0].failedProvider).toBe('OpenAI');
@@ -98,5 +105,36 @@ describe('ChatService Client Unit Tests', () => {
 
     const result = await chatService.deleteMockRuntime();
     expect(result.message).toBe('Deleted');
+  });
+
+  it('should fetch available models and their configuration statuses', async () => {
+    const mockModels = [
+      {
+        rawId: 'gemini:gemini-2.5-flash',
+        providerId: 'gemini',
+        model: 'gemini-2.5-flash',
+        brandName: 'Google Gemini',
+        configured: true,
+      },
+      {
+        rawId: 'openai:gpt-4o-mini',
+        providerId: 'openai',
+        model: 'gpt-4o-mini',
+        brandName: 'OpenAI',
+        configured: false,
+        issueCode: 'MISSING_API_KEY',
+        reason: 'Missing OPENAI_API_KEY environment variable.',
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, data: { models: mockModels } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    const models = await chatService.getAvailableModels();
+    expect(models).toEqual(mockModels);
   });
 });

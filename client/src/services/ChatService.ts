@@ -5,9 +5,18 @@
  */
 
 import { ConfigService } from '../core/ConfigService';
-import { FailoverNotice, ProviderMetadata } from '../types/chat';
+import {
+  FailoverNotice,
+  ModelConfigStatus,
+  ProviderMetadata,
+  StreamStatusNotice,
+} from '../types/chat';
 
+/**
+ * Callback handlers invoked during SSE chat streaming.
+ */
 export interface ChatServiceCallbacks {
+  onStatus?: (status: StreamStatusNotice) => void;
   onMeta?: (meta: ProviderMetadata) => void;
   onToken?: (token: string) => void;
   onFailover?: (event: FailoverNotice) => void;
@@ -15,9 +24,16 @@ export interface ChatServiceCallbacks {
   onError?: (error: string) => void;
 }
 
+/**
+ * Frontend service responsible for streaming chat exchanges, inspecting available backend models,
+ * and managing the mock runtime directory.
+ */
 export class ChatService {
   private readonly baseUrl: string;
 
+  /**
+   * Initializes the chat service using the configured API base URL.
+   */
   constructor(configService: ConfigService = ConfigService.getInstance()) {
     this.baseUrl = configService.apiBaseUrl;
   }
@@ -89,6 +105,9 @@ export class ChatService {
             const parsed = JSON.parse(eventData);
 
             switch (eventType) {
+              case 'status':
+                callbacks.onStatus?.(parsed as StreamStatusNotice);
+                break;
               case 'failover':
                 callbacks.onFailover?.(parsed as FailoverNotice);
                 break;
@@ -115,6 +134,25 @@ export class ChatService {
     } finally {
       reader.releaseLock();
     }
+  }
+
+  /**
+   * Fetches the curated LLM priority chain and configuration status for each model from the backend.
+   */
+  public async getAvailableModels(): Promise<ModelConfigStatus[]> {
+    const response = await fetch(`${this.baseUrl}/api/chat/models`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Failed to fetch available models: HTTP ${response.status}`);
+    }
+
+    const json = await response.json();
+    return json.data?.models ?? json.models ?? [];
   }
 
   /**

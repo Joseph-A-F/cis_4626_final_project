@@ -110,20 +110,63 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({ message }) => 
             color: '#111827',
           }}
         >
-          {message.content}
-          {message.isStreaming && (
-            <span
-              className="streaming-cursor"
+          {!message.content && message.isStreaming ? (
+            <div
+              className="chat-wait-notice"
               style={{
-                display: 'inline-block',
-                width: '7px',
-                height: '14px',
-                backgroundColor: theme.primaryColor,
-                marginLeft: '4px',
-                verticalAlign: 'middle',
-                animation: 'blink 1s infinite',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                color: '#4b5563',
+                fontSize: '0.86rem',
+                fontStyle: 'italic',
               }}
-            />
+            >
+              <span>⏳</span>
+              <span>{message.statusMessage || 'Waiting for response...'}</span>
+              <span
+                className="streaming-cursor"
+                style={{
+                  display: 'inline-block',
+                  width: '7px',
+                  height: '14px',
+                  backgroundColor: theme.primaryColor,
+                  verticalAlign: 'middle',
+                  animation: 'blink 1s infinite',
+                }}
+              />
+            </div>
+          ) : (
+            <>
+              {message.content}
+              {message.isStreaming && (
+                <span
+                  className="streaming-cursor"
+                  style={{
+                    display: 'inline-block',
+                    width: '7px',
+                    height: '14px',
+                    backgroundColor: theme.primaryColor,
+                    marginLeft: '4px',
+                    verticalAlign: 'middle',
+                    animation: 'blink 1s infinite',
+                  }}
+                />
+              )}
+              {message.isStreaming && message.statusMessage && (
+                <div
+                  className="chat-wait-notice"
+                  style={{
+                    marginTop: '8px',
+                    fontSize: '0.78rem',
+                    color: '#6b7280',
+                    fontStyle: 'italic',
+                  }}
+                >
+                  ⏳ {message.statusMessage}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

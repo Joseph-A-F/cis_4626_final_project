@@ -4,18 +4,26 @@
  * real-time SSE stream consumption, failover notifications, and dynamic brand coloring.
  */
 
-import React, { useState } from 'react';
-import { ChatMessage, FailoverNotice, ProviderMetadata } from '../../types/chat';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ChatMessage, FailoverNotice, ModelConfigStatus, ProviderMetadata } from '../../types/chat';
 import { ChatService } from '../../services/ChatService';
+import { getProviderTheme } from '../../theme/providerThemes';
 import { ChatMessageList } from './ChatMessageList';
 import { ChatInput } from './ChatInput';
 import { ProviderFailoverBanner } from './ProviderFailoverBanner';
 import { ProviderBadge } from './ProviderBadge';
+import { ModelStatusPanel } from './ModelStatusPanel';
 
+/**
+ * Props for the `ChatWindow` component.
+ */
 interface ChatWindowProps {
   chatService?: ChatService;
 }
 
+/**
+ * Interactive chatbot window managing message streaming, failover notices, and model readiness.
+ */
 export const ChatWindow: React.FC<ChatWindowProps> = ({
   chatService = new ChatService(),
 }) => {
@@ -24,6 +32,30 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [currentProvider, setCurrentProvider] = useState<ProviderMetadata | null>(null);
   const [failoverNotices, setFailoverNotices] = useState<FailoverNotice[]>([]);
   const [tempDirStatus, setTempDirStatus] = useState<string | null>(null);
+  const [models, setModels] = useState<ModelConfigStatus[]>([]);
+  const [modelsLoading, setModelsLoading] = useState<boolean>(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [showModelsPanel, setShowModelsPanel] = useState<boolean>(false);
+
+  /**
+   * Fetches the curated model priority chain and configuration status from the backend.
+   */
+  const loadAvailableModels = useCallback(async () => {
+    setModelsLoading(true);
+    setModelsError(null);
+    try {
+      const list = await chatService.getAvailableModels();
+      setModels(list);
+    } catch (err) {
+      setModelsError(err instanceof Error ? err.message : 'Failed to load model statuses');
+    } finally {
+      setModelsLoading(false);
+    }
+  }, [chatService]);
+
+  useEffect(() => {
+    void loadAvailableModels();
+  }, [loadAvailableModels]);
 
   const handleSendMessage = async (userText: string) => {
     if (!userText.trim() || isStreaming) return;
@@ -43,6 +75,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       isStreaming: true,
       provider: currentProvider || undefined,
+      statusMessage: 'Connecting to AI backend...',
     };
 
     const updatedMessages = [...messages, userMessage];
@@ -56,11 +89,46 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }));
 
     let accumulatedContent = '';
+    let streamClosedCleanly = false;
 
     try {
       await chatService.streamMessage(apiMessages, {
+        onStatus: (status) => {
+          const theme = getProviderTheme(status.providerId);
+          const pendingProvider: ProviderMetadata = {
+            id: status.providerId,
+            brandName: status.brandName,
+            brandColor: theme.primaryColor,
+            model: status.model,
+          };
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantPlaceholderId
+                ? {
+                    ...msg,
+                    provider: pendingProvider,
+                    statusMessage: status.message,
+                  }
+                : msg
+            )
+          );
+        },
         onFailover: (notice) => {
+          accumulatedContent = '';
           setFailoverNotices((prev) => [...prev, notice]);
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantPlaceholderId
+                ? {
+                    ...msg,
+                    content: '',
+                    statusMessage: notice.nextProvider
+                      ? `${notice.failedProvider} failed — switching to ${notice.nextProvider}...`
+                      : `${notice.failedProvider} failed.`,
+                  }
+                : msg
+            )
+          );
         },
         onMeta: (meta) => {
           setCurrentProvider(meta);
@@ -77,22 +145,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === assistantPlaceholderId
-                ? { ...msg, content: accumulatedContent }
+                ? { ...msg, content: accumulatedContent, statusMessage: undefined }
                 : msg
             )
           );
         },
         onDone: () => {
+          streamClosedCleanly = true;
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === assistantPlaceholderId
-                ? { ...msg, isStreaming: false }
+                ? { ...msg, isStreaming: false, statusMessage: undefined }
                 : msg
             )
           );
           setIsStreaming(false);
         },
         onError: (err) => {
+          streamClosedCleanly = true;
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === assistantPlaceholderId
@@ -102,6 +172,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                       accumulatedContent ||
                       `⚠️ Error: ${err}. Please check your server console.`,
                     isStreaming: false,
+                    statusMessage: undefined,
                   }
                 : msg
             )
@@ -110,6 +181,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         },
       });
     } catch (err: unknown) {
+      streamClosedCleanly = true;
       const errorMsg = err instanceof Error ? err.message : 'Failed to connect to chat API';
       setMessages((prev) =>
         prev.map((msg) =>
@@ -118,11 +190,30 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 ...msg,
                 content: `⚠️ Network error: ${errorMsg}. Is the backend running?`,
                 isStreaming: false,
+                statusMessage: undefined,
               }
             : msg
         )
       );
       setIsStreaming(false);
+    } finally {
+      if (!streamClosedCleanly) {
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === assistantPlaceholderId
+              ? {
+                  ...msg,
+                  content:
+                    accumulatedContent ||
+                    '⚠️ Stream closed unexpectedly before a response was received.',
+                  isStreaming: false,
+                  statusMessage: undefined,
+                }
+              : msg
+          )
+        );
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -152,6 +243,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       setTimeout(() => setTempDirStatus(null), 4000);
     }
   };
+
+  const activeStreamingMessage = isStreaming
+    ? messages.find((m) => m.isStreaming)
+    : undefined;
+  const inputLoadingLabel = activeStreamingMessage?.statusMessage
+    ? activeStreamingMessage.provider?.model
+      ? `Waiting (${activeStreamingMessage.provider.model})...`
+      : 'Waiting...'
+    : 'Streaming...';
 
   return (
     <div
@@ -210,6 +310,22 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           )}
 
           <button
+            onClick={() => setShowModelsPanel((prev) => !prev)}
+            title="Inspect backend LLM priority chain and configuration status"
+            style={{
+              fontSize: '0.75rem',
+              padding: '4px 8px',
+              borderRadius: '6px',
+              border: '1px solid #d1d5db',
+              backgroundColor: showModelsPanel ? '#eff6ff' : '#ffffff',
+              color: showModelsPanel ? '#1d4ed8' : '#4b5563',
+              cursor: 'pointer',
+            }}
+          >
+            🤖 Models ({models.filter((m) => m.configured).length}/{models.length})
+          </button>
+
+          <button
             onClick={handleDeleteMockTemp}
             title="Clean up mock provider runtime directory on the server"
             style={{
@@ -241,6 +357,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </button>
         </div>
       </div>
+
+      {showModelsPanel && (
+        <ModelStatusPanel
+          models={models}
+          isLoading={modelsLoading}
+          error={modelsError}
+          onRefresh={() => void loadAvailableModels()}
+        />
+      )}
 
       {tempDirStatus && (
         <div
@@ -275,6 +400,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       <ChatInput
         onSendMessage={handleSendMessage}
         disabled={isStreaming}
+        loadingLabel={inputLoadingLabel}
       />
     </div>
   );
