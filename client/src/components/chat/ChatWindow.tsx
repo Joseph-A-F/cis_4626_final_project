@@ -30,16 +30,6 @@ interface ChatWindowProps {
 }
 
 /**
- * Computes top margin for the failover alert container based on whether notices exist.
- */
-function getBannerContainerMargin(noticeCount: number): string | number {
-  if (noticeCount > 0) {
-    return '0.75rem';
-  }
-  return 0;
-}
-
-/**
  * Interactive chatbot window managing message streaming, failover notices, and model readiness.
  */
 export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
@@ -52,12 +42,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
   }, [chatService]);
 
   const [showModelsPanel, setShowModelsPanel] = useState<boolean>(false);
+  const [showFailoverPanel, setShowFailoverPanel] = useState<boolean>(false);
 
   const {
     messages,
     isStreaming,
     currentProvider,
     failoverNotices,
+    streamError,
     tempDirStatus,
     models,
     modelsLoading,
@@ -66,6 +58,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
     handleSendMessage,
     handleRefreshModels,
     handleDismissNotice,
+    handleDismissStreamError,
     handleClearNotices,
     handleClearChat,
     handleDeleteMockTemp,
@@ -78,7 +71,51 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
     setShowModelsPanel((prev) => !prev);
   };
 
-  const bannerMarginTop = getBannerContainerMargin(failoverNotices.length);
+  /**
+   * Toggles visibility of the expanded provider error and failover details panel.
+   */
+  const handleToggleFailoverPanel = () => {
+    setShowFailoverPanel((prev) => !prev);
+  };
+
+  /**
+   * Dismisses a single failover notice and collapses the panel if no notices remain.
+   */
+  const handleDismissNoticeAndCollapse = (index: number) => {
+    const remainingFailovers = failoverNotices.length - 1;
+    handleDismissNotice(index);
+    if (remainingFailovers <= 0 && !streamError) {
+      setShowFailoverPanel(false);
+    }
+  };
+
+  /**
+   * Dismisses the stream error and collapses the panel if no failover notices remain.
+   */
+  const handleDismissErrorAndCollapse = () => {
+    handleDismissStreamError();
+    if (failoverNotices.length === 0) {
+      setShowFailoverPanel(false);
+    }
+  };
+
+  /**
+   * Clears all error/failover notices and resets the expanded panel back to discrete mode.
+   */
+  const handleClearAllNotices = () => {
+    handleClearNotices();
+    setShowFailoverPanel(false);
+  };
+
+  /**
+   * Clears chat state and resets collapsible panels.
+   */
+  const handleClearChatWithPanels = () => {
+    handleClearChat();
+    setShowFailoverPanel(false);
+  };
+
+  const hasErrorOrFailover = failoverNotices.length > 0 || streamError !== null;
 
   return (
     <div
@@ -97,11 +134,26 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
       <ChatHeader
         currentProvider={currentProvider}
         models={models}
+        failoverNotices={failoverNotices}
+        streamError={streamError}
         showModelsPanel={showModelsPanel}
+        showFailoverPanel={showFailoverPanel}
         onToggleModelsPanel={handleToggleModelsPanel}
+        onToggleFailoverPanel={handleToggleFailoverPanel}
         onDeleteMockTemp={() => void handleDeleteMockTemp()}
-        onClearChat={handleClearChat}
+        onClearChat={handleClearChatWithPanels}
       />
+
+      {showFailoverPanel && hasErrorOrFailover && (
+        <ProviderFailoverBanner
+          notices={failoverNotices}
+          streamError={streamError}
+          onDismiss={handleDismissNoticeAndCollapse}
+          onDismissStreamError={handleDismissErrorAndCollapse}
+          onClearAll={handleClearAllNotices}
+          onClose={() => setShowFailoverPanel(false)}
+        />
+      )}
 
       {showModelsPanel && (
         <ModelStatusPanel
@@ -125,15 +177,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
           ℹ️ {tempDirStatus}
         </div>
       )}
-
-      {/* Failover Error Banner */}
-      <div style={{ padding: '0 1rem', marginTop: bannerMarginTop }}>
-        <ProviderFailoverBanner
-          notices={failoverNotices}
-          onDismiss={handleDismissNotice}
-          onClearAll={handleClearNotices}
-        />
-      </div>
 
       {/* Messages */}
       <ChatMessageList

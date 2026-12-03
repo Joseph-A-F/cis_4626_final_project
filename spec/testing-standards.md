@@ -1,0 +1,2 @@
+- end to end testing 
+- When being tested locally the application should run unit tests for all 

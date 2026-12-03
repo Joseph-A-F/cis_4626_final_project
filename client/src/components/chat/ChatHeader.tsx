@@ -13,7 +13,7 @@
  */
 
 import React from 'react';
-import { ModelConfigStatus, ProviderMetadata } from '../../types/chat';
+import { FailoverNotice, ModelConfigStatus, ProviderMetadata } from '../../types/chat';
 import { ProviderBadge } from './ProviderBadge';
 
 /**
@@ -22,8 +22,12 @@ import { ProviderBadge } from './ProviderBadge';
 export interface ChatHeaderProps {
   currentProvider: ProviderMetadata | null;
   models: ModelConfigStatus[];
+  failoverNotices: FailoverNotice[];
+  streamError: string | null;
   showModelsPanel: boolean;
+  showFailoverPanel: boolean;
   onToggleModelsPanel: () => void;
+  onToggleFailoverPanel: () => void;
   onDeleteMockTemp: () => void;
   onClearChat: () => void;
 }
@@ -52,6 +56,65 @@ function getModelsButtonStyle(showModelsPanel: boolean): React.CSSProperties {
 }
 
 /**
+ * Computes compact label text for the discrete toolbar error/failover status pill.
+ */
+export function getNoticeStatusLabel(failoverCount: number, streamError: string | null): string {
+  if (streamError && failoverCount > 0) {
+    let failoverUnit = 'Failovers';
+    if (failoverCount === 1) {
+      failoverUnit = 'Failover';
+    }
+    return `Error · ${failoverCount} ${failoverUnit}`;
+  }
+  if (streamError) {
+    return 'Error';
+  }
+  if (failoverCount === 1) {
+    return '1 Failover';
+  }
+  return `${failoverCount} Failovers`;
+}
+
+/**
+ * Computes pill button colors for the discrete toolbar error/failover status indicator.
+ */
+function getNoticeButtonStyle(showFailoverPanel: boolean, hasError: boolean): React.CSSProperties {
+  let backgroundColor = '#fffbeb';
+  let borderColor = '#fde68a';
+  let color = '#92400e';
+
+  if (hasError) {
+    backgroundColor = '#fef2f2';
+    borderColor = '#fecaca';
+    color = '#b91c1c';
+    if (showFailoverPanel) {
+      backgroundColor = '#fee2e2';
+      borderColor = '#ef4444';
+      color = '#991b1b';
+    }
+  } else if (showFailoverPanel) {
+    backgroundColor = '#fef3c7';
+    borderColor = '#f59e0b';
+    color = '#78350f';
+  }
+
+  return {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    fontSize: '0.75rem',
+    fontWeight: 600,
+    padding: '3px 10px',
+    borderRadius: '9999px',
+    border: `1px solid ${borderColor}`,
+    backgroundColor,
+    color,
+    cursor: 'pointer',
+    lineHeight: 1.2,
+  };
+}
+
+/**
  * Counts how many models in the priority chain are currently marked configured.
  */
 function countConfiguredModels(models: ModelConfigStatus[]): number {
@@ -67,12 +130,21 @@ function countConfiguredModels(models: ModelConfigStatus[]): number {
 export const ChatHeader: React.FC<ChatHeaderProps> = ({
   currentProvider,
   models,
+  failoverNotices,
+  streamError,
   showModelsPanel,
+  showFailoverPanel,
   onToggleModelsPanel,
+  onToggleFailoverPanel,
   onDeleteMockTemp,
   onClearChat,
 }) => {
   const configuredCount = countConfiguredModels(models);
+  const hasNotices = failoverNotices.length > 0 || streamError !== null;
+  let chevron = '▾';
+  if (showFailoverPanel) {
+    chevron = '▴';
+  }
 
   return (
     <div
@@ -114,6 +186,24 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             brandName={currentProvider.brandName}
             model={currentProvider.model}
           />
+        )}
+
+        {hasNotices && (
+          <button
+            type="button"
+            className="failover-status-pill"
+            onClick={onToggleFailoverPanel}
+            aria-expanded={showFailoverPanel}
+            aria-label="Toggle error and failover details"
+            title="View full provider error and failover details"
+            style={getNoticeButtonStyle(showFailoverPanel, Boolean(streamError))}
+          >
+            <span aria-hidden="true">⚠️</span>
+            <span>{getNoticeStatusLabel(failoverNotices.length, streamError)}</span>
+            <span aria-hidden="true" style={{ fontSize: '0.68rem', opacity: 0.75 }}>
+              {chevron}
+            </span>
+          </button>
         )}
 
         <button

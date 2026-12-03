@@ -12,3 +12,5 @@
 {"timestamp":"2026-12-01T16:46:08.321Z","messagesCount":2,"responseSnippet":"[Local Mock Fallback] Hello! I am running via the local fallback runtime. Your message was: \"Hi\". Al"}
 {"timestamp":"2026-12-01T16:54:14.667Z","messagesCount":2,"responseSnippet":"[Local Mock Fallback] Hello! I am running via the local fallback runtime. Your message was: \"Hi\". Al"}
 {"timestamp":"2026-12-01T16:58:30.899Z","messagesCount":2,"responseSnippet":"[Local Mock Fallback] Hello! I am running via the local fallback runtime. Your message was: \"Hi\". Al"}
+{"timestamp":"2026-12-01T18:47:56.578Z","messagesCount":2,"responseSnippet":"[Local Mock Fallback] Hello! I am running via the local fallback runtime. Your message was: \"Hello\"."}
+{"timestamp":"2026-12-03T16:34:08.420Z","messagesCount":2,"responseSnippet":"[Local Mock Fallback] Hello! I am running via the local fallback runtime. Your message was: \"Hi\". Al"}

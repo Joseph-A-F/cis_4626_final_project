@@ -1,7 +1,9 @@
-- THe code should prioritize readability over speed of coding.
+- The code should prioritize readability over speed of coding. explicit and easy to read code, if a bit wordy, is favorable over single line expressions made to save length. 
 - Classes, Functions and other code blocks should have comments denoting what they're for and how it works in the most general terms 
 - Ternary Operator should be avoided 
 - a multiline solution for code logic that breaks down a single operation into something that can easily be read is preferred over a single line long one. 
-
 - Each module should have a header that explains what is in the file, it's purpose and how it achieves it's purpose.
-- Clarity over Brevity 
+- Each interface member including variable should have documentation describing them unless it's obvious based on the name alone. 
+
+
+- Testing, even 

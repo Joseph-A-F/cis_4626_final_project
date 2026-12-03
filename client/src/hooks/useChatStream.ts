@@ -89,6 +89,7 @@ export interface UseChatStreamResult {
   isStreaming: boolean;
   currentProvider: ProviderMetadata | null;
   failoverNotices: FailoverNotice[];
+  streamError: string | null;
   tempDirStatus: string | null;
   models: ModelConfigStatus[];
   modelsLoading: boolean;
@@ -97,6 +98,7 @@ export interface UseChatStreamResult {
   handleSendMessage: (userText: string) => Promise<void>;
   handleRefreshModels: () => Promise<void>;
   handleDismissNotice: (index: number) => void;
+  handleDismissStreamError: () => void;
   handleClearNotices: () => void;
   handleClearChat: () => void;
   handleDeleteMockTemp: () => Promise<void>;
@@ -110,6 +112,7 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [currentProvider, setCurrentProvider] = useState<ProviderMetadata | null>(null);
   const [failoverNotices, setFailoverNotices] = useState<FailoverNotice[]>([]);
+  const [streamError, setStreamError] = useState<string | null>(null);
   const [tempDirStatus, setTempDirStatus] = useState<string | null>(null);
   const [models, setModels] = useState<ModelConfigStatus[]>([]);
   const [modelsLoading, setModelsLoading] = useState<boolean>(true);
@@ -194,6 +197,7 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
 
     const updatedMessages = [...messages, userMessage];
     setMessages([...updatedMessages, assistantMessage]);
+    setStreamError(null);
     setIsStreaming(true);
 
     const apiMessages = updatedMessages.map((msg) => {
@@ -272,6 +276,7 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
         },
         onError: (err) => {
           streamClosedCleanly = true;
+          setStreamError(err);
           let fallbackText = `⚠️ Error: ${err}. Please check your server console.`;
           if (accumulatedContent) {
             fallbackText = accumulatedContent;
@@ -292,6 +297,7 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
     } catch (err: unknown) {
       streamClosedCleanly = true;
       const errorMsg = extractErrorMessage(err, 'Failed to connect to chat API');
+      setStreamError(errorMsg);
       setMessages((prev) => {
         return updateMessageById(prev, assistantPlaceholderId, (msg) => {
           return {
@@ -305,7 +311,9 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
       setIsStreaming(false);
     } finally {
       if (!streamClosedCleanly) {
-        let finalContent = '⚠️ Stream closed unexpectedly before a response was received.';
+        const unexpectedCloseMsg = 'Stream closed unexpectedly before a response was received.';
+        setStreamError(unexpectedCloseMsg);
+        let finalContent = `⚠️ ${unexpectedCloseMsg}`;
         if (accumulatedContent) {
           finalContent = accumulatedContent;
         }
@@ -336,10 +344,18 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
   };
 
   /**
-   * Clears all currently displayed failover alert banners.
+   * Dismisses the active stream/network error notice.
+   */
+  const handleDismissStreamError = () => {
+    setStreamError(null);
+  };
+
+  /**
+   * Clears all currently displayed failover alert banners and stream errors.
    */
   const handleClearNotices = () => {
     setFailoverNotices([]);
+    setStreamError(null);
   };
 
   /**
@@ -349,6 +365,7 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
     setMessages([]);
     setCurrentProvider(null);
     setFailoverNotices([]);
+    setStreamError(null);
     setTempDirStatus(null);
   };
 
@@ -378,6 +395,7 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
     isStreaming,
     currentProvider,
     failoverNotices,
+    streamError,
     tempDirStatus,
     models,
     modelsLoading,
@@ -386,6 +404,7 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
     handleSendMessage,
     handleRefreshModels,
     handleDismissNotice,
+    handleDismissStreamError,
     handleClearNotices,
     handleClearChat,
     handleDeleteMockTemp,
