@@ -16,6 +16,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ChatService } from '../src/services/ChatService';
 import { ConfigService } from '../src/core/ConfigService';
 import { FailoverNotice, ProviderMetadata, StreamStatusNotice } from '../src/types/chat';
+import { GapReportSummary, ResumeEditSuggestion } from '../src/types/resume';
+import { createDefaultMasterResume } from '../src/services/storage/StorageRepository';
 
 describe('ChatService Client Unit Tests', () => {
   let chatService: ChatService;
@@ -145,5 +147,55 @@ describe('ChatService Client Unit Tests', () => {
 
     const models = await chatService.getAvailableModels();
     expect(models).toEqual(mockModels);
+  });
+
+  it('should parse gap_report and suggestion SSE events and forward resumeContext', async () => {
+    const ssePayload = [
+      'event: gap_report\ndata: {"company":"CloudCo","roleTitle":"SWE","missingSkills":["Docker"],"gaps":[{"id":"gap-1","sectionId":"sec-skills","requiredSkill":"Docker","promptQuestion":"Have you used Docker?","status":"open"}]}\n\n',
+      'event: suggestion\ndata: {"id":"sug-1","operation":"fill_gap","targetSectionId":"sec-skills","targetGapId":"gap-1","originalText":"","proposedText":"Docker & Kubernetes","rationale":"Matches posting","status":"pending","createdAt":"2026-12-04T00:00:00.000Z"}\n\n',
+      'event: done\ndata: {"status":"completed"}\n\n',
+    ].join('');
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(ssePayload));
+        controller.close();
+      },
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    );
+
+    const reports: GapReportSummary[] = [];
+    const suggestions: ResumeEditSuggestion[] = [];
+    const master = createDefaultMasterResume();
+
+    await chatService.streamMessage(
+      [{ role: 'user', content: 'Analyze job posting' }],
+      {
+        onGapReport: (r) => reports.push(r),
+        onSuggestion: (s) => suggestions.push(s),
+      },
+      {
+        resumeContext: {
+          masterResume: master,
+          tailoredResume: master,
+          jobPostingText: 'Looking for Docker skills',
+          company: 'CloudCo',
+          roleTitle: 'SWE',
+        },
+      }
+    );
+
+    expect(reports).toHaveLength(1);
+    expect(reports[0].missingSkills).toEqual(['Docker']);
+    expect(suggestions).toHaveLength(1);
+    expect(suggestions[0].proposedText).toBe('Docker & Kubernetes');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });

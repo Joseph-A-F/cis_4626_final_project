@@ -38,7 +38,11 @@ export const ProviderFailoverBanner: React.FC<ProviderFailoverBannerProps> = ({
   onClearAll,
   onClose,
 }) => {
-  const totalCount = notices.length + (streamError ? 1 : 0);
+  let streamErrorCount = 0;
+  if (streamError) {
+    streamErrorCount = 1;
+  }
+  const totalCount = notices.length + streamErrorCount;
   if (totalCount === 0) {
     return null;
   }

@@ -128,6 +128,29 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({ message }) => 
             wordBreak: 'break-word',
           }}
         >
+          {message.attachments && message.attachments.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginBottom: '6px' }}>
+              {message.attachments.map((att, idx) => {
+                let icon = '🖼️';
+                if (att.kind === 'pdf') {
+                  icon = '📄';
+                }
+                return (
+                  <span
+                    key={`${att.fileName}-${idx}`}
+                    style={{
+                      fontSize: '0.72rem',
+                      padding: '2px 7px',
+                      borderRadius: '9999px',
+                      backgroundColor: 'rgba(255, 255, 255, 0.2)',
+                    }}
+                  >
+                    {icon} {att.fileName}
+                  </span>
+                );
+              })}
+            </div>
+          )}
           <div style={{ fontSize: '0.92rem', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
             {message.content}
           </div>
@@ -199,6 +222,47 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = ({ message }) => 
         >
           {renderAssistantContent(message, theme)}
         </div>
+
+        {(Boolean(message.suggestionCount) || Boolean(message.gapCount)) && (
+          <div
+            style={{
+              marginTop: '8px',
+              paddingTop: '6px',
+              borderTop: '1px solid rgba(0,0,0,0.06)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '6px',
+              fontSize: '0.75rem',
+            }}
+          >
+            {Boolean(message.gapCount) && (
+              <span
+                style={{
+                  backgroundColor: '#fef3c7',
+                  color: '#92400e',
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  fontWeight: 600,
+                }}
+              >
+                🔍 {message.gapCount} gap(s) added to Resume pane
+              </span>
+            )}
+            {Boolean(message.suggestionCount) && (
+              <span
+                style={{
+                  backgroundColor: '#dcfce7',
+                  color: '#166534',
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  fontWeight: 600,
+                }}
+              >
+                ✨ {message.suggestionCount} suggested edit(s) awaiting confirmation
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

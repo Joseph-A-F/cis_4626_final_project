@@ -80,6 +80,22 @@ export class ApiClient {
     const response = await fetch(url, { ...options, headers });
 
     if (!response.ok) {
+      let backendError = '';
+      if (typeof response.json === 'function') {
+        try {
+          const errorBody = (await response.json()) as { error?: unknown };
+          if (errorBody && typeof errorBody.error === 'string' && errorBody.error.trim()) {
+            backendError = errorBody.error.trim();
+          }
+        } catch {
+          // Ignore non-JSON error responses and fall back to HTTP status text.
+        }
+      }
+
+      if (backendError) {
+        throw new Error(backendError);
+      }
+
       throw new Error(`HTTP error ${response.status}: ${response.statusText}`);
     }
 

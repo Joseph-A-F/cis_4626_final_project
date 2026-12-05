@@ -1,29 +1,33 @@
 /**
  * @file useChatStream.ts
- * @description Custom React hook managing chat conversation state, SSE streaming, failover alerts,
- * and backend model diagnostic polling.
+ * @description Custom React hook managing chat conversation state, SSE streaming, attachments,
+ * resume tool events, failover alerts, and backend model diagnostic polling.
  *
  * Purpose:
  * Separates stateful streaming orchestration and side effects from presentational JSX in `ChatWindow`,
- * keeping UI components declarative and easy to read.
+ * while allowing optional synchronization with a parent `ResumeReviewWorkspace`.
  *
  * How it accomplishes this:
  * 1. Loads available backend models asynchronously on mount with an unmount cancellation guard.
- * 2. Sends user prompts through `ChatService.streamMessage()` and updates the active assistant
- *    placeholder via a shared `updateMessageById` helper.
- * 3. Exposes action handlers for dismissing failover banners, clearing chat history, refreshing
- *    model diagnostics, and cleaning up the mock runtime directory.
+ * 2. Sends user prompts (plus optional PDF/screenshot attachments and `resumeContext`) via `ChatService.streamMessage()`.
+ * 3. Dispatches `suggestion` and `gap_report` events to workspace callbacks and persists conversation turns.
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { ChatService } from '../services/ChatService';
+import { ChatService, OutboundChatMessage } from '../services/ChatService';
 import { getProviderTheme } from '../theme/providerThemes';
 import {
+  ChatAttachment,
   ChatMessage,
   FailoverNotice,
   ModelConfigStatus,
   ProviderMetadata,
 } from '../types/chat';
+import {
+  GapReportSummary,
+  ResumeContextPayload,
+  ResumeEditSuggestion,
+} from '../types/resume';
 
 /**
  * Formats the current wall-clock time as a short `HH:MM` display string.
@@ -82,6 +86,24 @@ function computeInputLoadingLabel(isStreaming: boolean, messages: ChatMessage[])
 }
 
 /**
+ * Optional workspace synchronization hooks passed to `useChatStream`.
+ */
+export interface UseChatStreamOptions {
+  /** Key identifying the active workspace/job so switching jobs reloads `initialMessages`. */
+  sessionKey?: string;
+  /** Initial messages restored from `localStorage` for the active job. */
+  initialMessages?: ChatMessage[];
+  /** Current Master + tailored resume snapshot passed to the backend for tool calls. */
+  resumeContext?: ResumeContextPayload;
+  /** Notifies parent workspace whenever finalized message history updates. */
+  onMessagesChange?: (messages: ChatMessage[]) => void;
+  /** Notifies parent workspace when a confirmable AI suggestion arrives over SSE. */
+  onSuggestionReceived?: (suggestion: ResumeEditSuggestion) => void;
+  /** Notifies parent workspace when a job gap report arrives over SSE. */
+  onGapReportReceived?: (report: GapReportSummary) => void;
+}
+
+/**
  * State and callbacks returned by `useChatStream`.
  */
 export interface UseChatStreamResult {
@@ -95,7 +117,7 @@ export interface UseChatStreamResult {
   modelsLoading: boolean;
   modelsError: string | null;
   inputLoadingLabel: string;
-  handleSendMessage: (userText: string) => Promise<void>;
+  handleSendMessage: (userText: string, attachments?: ChatAttachment[]) => Promise<void>;
   handleRefreshModels: () => Promise<void>;
   handleDismissNotice: (index: number) => void;
   handleDismissStreamError: () => void;
@@ -105,10 +127,21 @@ export interface UseChatStreamResult {
 }
 
 /**
- * React hook orchestrating chat streaming, model readiness diagnostics, and failover state.
+ * React hook orchestrating chat streaming, model readiness diagnostics, and workspace tool sync.
  */
-export function useChatStream(chatService: ChatService): UseChatStreamResult {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+export function useChatStream(
+  chatService: ChatService,
+  options: UseChatStreamOptions = {}
+): UseChatStreamResult {
+  const {
+    initialMessages,
+    resumeContext,
+    onMessagesChange,
+    onSuggestionReceived,
+    onGapReportReceived,
+  } = options;
+
+  const [messages, setMessages] = useState<ChatMessage[]>(initialMessages || []);
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [currentProvider, setCurrentProvider] = useState<ProviderMetadata | null>(null);
   const [failoverNotices, setFailoverNotices] = useState<FailoverNotice[]>([]);
@@ -163,20 +196,41 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
   }, [chatService]);
 
   /**
-   * Appends the user's message, opens a streaming assistant placeholder, and handles SSE callbacks.
+   * Appends the user's message (plus attachments), opens a streaming assistant placeholder, and handles SSE callbacks.
    */
-  const handleSendMessage = async (userText: string) => {
+  const handleSendMessage = async (userText: string, attachments: ChatAttachment[] = []) => {
     const trimmedText = userText.trim();
-    if (!trimmedText || isStreaming) {
+    if ((!trimmedText && attachments.length === 0) || isStreaming) {
       return;
     }
 
+    let displayContent = userText;
+    if (!trimmedText && attachments.length > 0) {
+      displayContent = `Please transcribe and analyze the attached job posting (${attachments.length} file(s)).`;
+    }
+
     const timestamp = formatCurrentTime();
+    const attachmentSummaries = attachments.map((att) => {
+      return {
+        kind: att.kind,
+        fileName: att.fileName,
+        mimeType: att.mimeType,
+      };
+    });
+
+    let messageAttachments:
+      | Array<{ kind: 'pdf' | 'image'; fileName: string; mimeType: string }>
+      | undefined;
+    if (attachmentSummaries.length > 0) {
+      messageAttachments = attachmentSummaries;
+    }
+
     const userMessage: ChatMessage = {
       id: `user-${Date.now()}`,
       role: 'user',
-      content: userText,
+      content: displayContent,
       timestamp,
+      attachments: messageAttachments,
     };
 
     let initialProvider: ProviderMetadata | undefined;
@@ -200,7 +254,15 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
     setStreamError(null);
     setIsStreaming(true);
 
-    const apiMessages = updatedMessages.map((msg) => {
+    const apiMessages: OutboundChatMessage[] = updatedMessages.map((msg, idx) => {
+      const isNewestUserTurn = idx === updatedMessages.length - 1;
+      if (isNewestUserTurn && attachments.length > 0) {
+        return {
+          role: msg.role,
+          content: msg.content,
+          attachments,
+        };
+      }
       return {
         role: msg.role,
         content: msg.content,
@@ -209,97 +271,149 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
 
     let accumulatedContent = '';
     let streamClosedCleanly = false;
+    let suggestionsInTurn = 0;
+    let gapsInTurn = 0;
+
+    const persistIfIdle = (nextList: ChatMessage[]) => {
+      if (onMessagesChange) {
+        onMessagesChange(nextList);
+      }
+    };
+
+    let streamOptions: { resumeContext: ResumeContextPayload } | undefined;
+    if (resumeContext) {
+      streamOptions = { resumeContext };
+    }
 
     try {
-      await chatService.streamMessage(apiMessages, {
-        onStatus: (status) => {
-          const theme = getProviderTheme(status.providerId);
-          const pendingProvider: ProviderMetadata = {
-            id: status.providerId,
-            brandName: status.brandName,
-            brandColor: theme.primaryColor,
-            model: status.model,
-          };
-          setMessages((prev) => {
-            return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-              return {
-                ...msg,
-                provider: pendingProvider,
-                statusMessage: status.message,
-              };
+      await chatService.streamMessage(
+        apiMessages,
+        {
+          onStatus: (status) => {
+            const theme = getProviderTheme(status.providerId);
+            const pendingProvider: ProviderMetadata = {
+              id: status.providerId,
+              brandName: status.brandName,
+              brandColor: theme.primaryColor,
+              model: status.model,
+            };
+            setMessages((prev) => {
+              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+                return {
+                  ...msg,
+                  provider: pendingProvider,
+                  statusMessage: status.message,
+                };
+              });
             });
-          });
-        },
-        onFailover: (notice) => {
-          accumulatedContent = '';
-          setFailoverNotices((prev) => [...prev, notice]);
+          },
+          onFailover: (notice) => {
+            accumulatedContent = '';
+            setFailoverNotices((prev) => [...prev, notice]);
 
-          let failoverStatus = `${notice.failedProvider} failed.`;
-          if (notice.nextProvider) {
-            failoverStatus = `${notice.failedProvider} failed — switching to ${notice.nextProvider}...`;
-          }
+            let failoverStatus = `${notice.failedProvider} failed.`;
+            if (notice.nextProvider) {
+              failoverStatus = `${notice.failedProvider} failed — switching to ${notice.nextProvider}...`;
+            }
 
-          setMessages((prev) => {
-            return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-              return {
-                ...msg,
-                content: '',
-                statusMessage: failoverStatus,
-              };
+            setMessages((prev) => {
+              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+                return {
+                  ...msg,
+                  content: '',
+                  statusMessage: failoverStatus,
+                };
+              });
             });
-          });
-        },
-        onMeta: (meta) => {
-          setCurrentProvider(meta);
-          setMessages((prev) => {
-            return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-              return { ...msg, provider: meta };
+          },
+          onMeta: (meta) => {
+            setCurrentProvider(meta);
+            setMessages((prev) => {
+              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+                return { ...msg, provider: meta };
+              });
             });
-          });
-        },
-        onToken: (token) => {
-          accumulatedContent += token;
-          setMessages((prev) => {
-            return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-              return { ...msg, content: accumulatedContent, statusMessage: undefined };
+          },
+          onToken: (token) => {
+            accumulatedContent += token;
+            setMessages((prev) => {
+              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+                return { ...msg, content: accumulatedContent, statusMessage: undefined };
+              });
             });
-          });
-        },
-        onDone: () => {
-          streamClosedCleanly = true;
-          setMessages((prev) => {
-            return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-              return { ...msg, isStreaming: false, statusMessage: undefined };
+          },
+          onGapReport: (report) => {
+            gapsInTurn += report.gaps.length;
+            if (onGapReportReceived) {
+              onGapReportReceived(report);
+            }
+            setMessages((prev) => {
+              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+                return { ...msg, gapCount: gapsInTurn };
+              });
             });
-          });
-          setIsStreaming(false);
-        },
-        onError: (err) => {
-          streamClosedCleanly = true;
-          setStreamError(err);
-          let fallbackText = `⚠️ Error: ${err}. Please check your server console.`;
-          if (accumulatedContent) {
-            fallbackText = accumulatedContent;
-          }
-          setMessages((prev) => {
-            return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-              return {
-                ...msg,
-                content: fallbackText,
-                isStreaming: false,
-                statusMessage: undefined,
-              };
+          },
+          onSuggestion: (suggestion) => {
+            suggestionsInTurn += 1;
+            if (onSuggestionReceived) {
+              onSuggestionReceived(suggestion);
+            }
+            setMessages((prev) => {
+              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+                return { ...msg, suggestionCount: suggestionsInTurn };
+              });
             });
-          });
-          setIsStreaming(false);
+          },
+          onDone: () => {
+            streamClosedCleanly = true;
+            setMessages((prev) => {
+              const next = updateMessageById(prev, assistantPlaceholderId, (msg) => {
+                let finalBody = msg.content;
+                if (!finalBody && (suggestionsInTurn > 0 || gapsInTurn > 0)) {
+                  finalBody = 'I have updated your Resume Review pane with suggested edits and gaps to confirm.';
+                }
+                return {
+                  ...msg,
+                  content: finalBody,
+                  isStreaming: false,
+                  statusMessage: undefined,
+                };
+              });
+              persistIfIdle(next);
+              return next;
+            });
+            setIsStreaming(false);
+          },
+          onError: (err) => {
+            streamClosedCleanly = true;
+            setStreamError(err);
+            let fallbackText = `⚠️ Error: ${err}. Please check your server console.`;
+            if (accumulatedContent) {
+              fallbackText = accumulatedContent;
+            }
+            setMessages((prev) => {
+              const next = updateMessageById(prev, assistantPlaceholderId, (msg) => {
+                return {
+                  ...msg,
+                  content: fallbackText,
+                  isStreaming: false,
+                  statusMessage: undefined,
+                };
+              });
+              persistIfIdle(next);
+              return next;
+            });
+            setIsStreaming(false);
+          },
         },
-      });
+        streamOptions
+      );
     } catch (err: unknown) {
       streamClosedCleanly = true;
       const errorMsg = extractErrorMessage(err, 'Failed to connect to chat API');
       setStreamError(errorMsg);
       setMessages((prev) => {
-        return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+        const next = updateMessageById(prev, assistantPlaceholderId, (msg) => {
           return {
             ...msg,
             content: `⚠️ Network error: ${errorMsg}. Is the backend running?`,
@@ -307,6 +421,8 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
             statusMessage: undefined,
           };
         });
+        persistIfIdle(next);
+        return next;
       });
       setIsStreaming(false);
     } finally {
@@ -318,7 +434,7 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
           finalContent = accumulatedContent;
         }
         setMessages((prev) => {
-          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+          const next = updateMessageById(prev, assistantPlaceholderId, (msg) => {
             return {
               ...msg,
               content: finalContent,
@@ -326,6 +442,8 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
               statusMessage: undefined,
             };
           });
+          persistIfIdle(next);
+          return next;
         });
         setIsStreaming(false);
       }
@@ -367,6 +485,9 @@ export function useChatStream(chatService: ChatService): UseChatStreamResult {
     setFailoverNotices([]);
     setStreamError(null);
     setTempDirStatus(null);
+    if (onMessagesChange) {
+      onMessagesChange([]);
+    }
   };
 
   /**

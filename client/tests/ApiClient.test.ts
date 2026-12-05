@@ -81,4 +81,23 @@ describe('ApiClient & HealthService Unit Tests', () => {
 
     await expect(service.checkHealth()).rejects.toThrow('HTTP error 500: Internal Server Error');
   });
+
+  it('should unwrap JSON error message on HTTP 400 error', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      statusText: 'Bad Request',
+      json: async () => ({
+        success: false,
+        error: 'Could not extract selectable text from resume.pdf.',
+      }),
+    } as Response);
+
+    const client = new ApiClient();
+    const service = new HealthService(client);
+
+    await expect(service.checkHealth()).rejects.toThrow(
+      'Could not extract selectable text from resume.pdf.'
+    );
+  });
 });

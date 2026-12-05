@@ -1,21 +1,35 @@
 /**
  * @file App.tsx
- * @description Root UI view component integrating the system health monitor and the
- * interactive chatbot window with multi-provider LangChain failover.
+ * @description Root UI shell orchestrating workspace tabs (Resume Review, Master Resume,
+ * Applications Tracker), localStorage persistence, and collapsible backend health diagnostics.
  *
  * Purpose:
- * Renders the top-level application layout, checks backend server connectivity on mount,
- * and hosts the primary `ChatWindow` workspace.
+ * Connects the split-pane Resume Review workspace, Master Resume editor, and Pending
+ * Applications Tracker inside a full-width top-tabbed layout while preserving the existing
+ * `/api/health` connectivity monitor.
  *
  * How it accomplishes this:
- * 1. Uses `HealthService` inside an async `useEffect` (with cancellation guard) to check `/api/health`.
- * 2. Exposes a manual retry handler (`handlePingBackend`) for re-checking connectivity on demand.
- * 3. Renders explicit `if/else` helper functions for button labels, cursor styles, and status panels.
+ * 1. Initializes `MasterResumeStore` and `JobApplicationStore` from browser `localStorage` on mount.
+ * 2. Checks `/api/health` via `HealthService` and renders a compact status pill with expandable details.
+ * 3. Routes between `ResumeReviewWorkspace`, `MasterResumeView`, and `ApplicationTrackerTable`.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { HealthService, HealthStatus } from './services/HealthService';
-import { ChatWindow } from './components/chat/ChatWindow';
+import {
+  JobApplicationStore,
+  MasterResumeStore,
+} from './services/storage/StorageRepository';
+import {
+  ApplicationStage,
+  JobApplicationRecord,
+  ResumeDocument,
+} from './types/resume';
+import { ResumeReviewWorkspace } from './components/resume/ResumeReviewWorkspace';
+import { MasterResumeView } from './components/master/MasterResumeView';
+import { ApplicationTrackerTable } from './components/tracker/ApplicationTrackerTable';
+
+type WorkspaceTab = 'review' | 'master' | 'tracker';
 
 const healthService = new HealthService();
 
@@ -30,26 +44,75 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 }
 
 /**
- * Root React component rendering the application header, system connectivity card, and chat panel.
+ * Computes active vs. inactive styling for top workspace navigation tabs.
+ */
+function getTabButtonStyle(isActive: boolean): React.CSSProperties {
+  let backgroundColor = '#ffffff';
+  let color = '#4b5563';
+  let borderColor = '#d1d5db';
+
+  if (isActive) {
+    backgroundColor = '#1e293b';
+    color = '#ffffff';
+    borderColor = '#1e293b';
+  }
+
+  return {
+    fontSize: '0.84rem',
+    fontWeight: 600,
+    padding: '7px 14px',
+    borderRadius: '8px',
+    border: `1px solid ${borderColor}`,
+    backgroundColor,
+    color,
+    cursor: 'pointer',
+  };
+}
+
+/**
+ * Root React component rendering the workspace navigation bar, collapsible health card, and active tab.
  */
 export function App() {
+  const masterStore = useMemo(() => new MasterResumeStore(), []);
+  const jobStore = useMemo(() => new JobApplicationStore(), []);
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('review');
+  const [masterResume, setMasterResume] = useState<ResumeDocument>(() => masterStore.load());
+  const [applications, setApplications] = useState<JobApplicationRecord[]>(() => {
+    const existing = jobStore.getAll();
+    if (existing.length > 0) {
+      return existing;
+    }
+    const initialDraft = jobStore.createFromMaster(masterStore.load(), {
+      company: 'Target Company',
+      roleTitle: 'New Job Application',
+      sourceLabel: 'Starter Workspace',
+    });
+    return [initialDraft];
+  });
+
+  const [activeApplicationId, setActiveApplicationId] = useState<string>(() => {
+    return applications[0].id;
+  });
+
   const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [healthLoading, setHealthLoading] = useState<boolean>(true);
+  const [showHealthDrawer, setShowHealthDrawer] = useState<boolean>(false);
 
   /**
    * Manually triggers a backend health ping when the user clicks "Ping Backend Again".
    */
   const handlePingBackend = async () => {
-    setLoading(true);
-    setError(null);
+    setHealthLoading(true);
+    setHealthError(null);
     try {
       const data = await healthService.checkHealth();
       setHealth(data);
     } catch (err) {
-      setError(extractErrorMessage(err, 'Failed to connect to backend server'));
+      setHealthError(extractErrorMessage(err, 'Failed to connect to backend server'));
     } finally {
-      setLoading(false);
+      setHealthLoading(false);
     }
   };
 
@@ -62,15 +125,15 @@ export function App() {
         const data = await healthService.checkHealth();
         if (!isCancelled) {
           setHealth(data);
-          setError(null);
+          setHealthError(null);
         }
       } catch (err) {
         if (!isCancelled) {
-          setError(extractErrorMessage(err, 'Failed to connect to backend server'));
+          setHealthError(extractErrorMessage(err, 'Failed to connect to backend server'));
         }
       } finally {
         if (!isCancelled) {
-          setLoading(false);
+          setHealthLoading(false);
         }
       }
     }
@@ -82,115 +145,254 @@ export function App() {
   }, []);
 
   /**
-   * Determines the CSS cursor style for the health check retry button.
+   * Persists Master Resume updates into `localStorage`.
    */
-  function getPingButtonCursor(): string {
-    if (loading) {
-      return 'not-allowed';
-    }
-    return 'pointer';
-  }
+  const handleUpdateMasterResume = (nextMaster: ResumeDocument) => {
+    const saved = masterStore.save(nextMaster);
+    setMasterResume(saved);
+  };
 
   /**
-   * Determines the label displayed on the health check retry button.
+   * Resets Master Resume back to the default configurable starter template.
    */
-  function getPingButtonLabel(): string {
-    if (loading) {
-      return 'Pinging Server...';
-    }
-    return 'Ping Backend Again';
-  }
+  const handleResetMasterDefault = () => {
+    const reset = masterStore.resetToDefault();
+    setMasterResume(reset);
+  };
 
   /**
-   * Renders the backend connectivity badge and environment details using explicit `if/else` branches.
+   * Creates a new job application cloned from the Master Resume and opens the Review workspace.
    */
-  function renderBackendStatus() {
-    if (loading) {
-      return <span className="badge badge-loading">Connecting...</span>;
-    }
+  const handleCreateNewApplication = () => {
+    const created = jobStore.createFromMaster(masterResume);
+    setApplications(jobStore.getAll());
+    setActiveApplicationId(created.id);
+    setActiveTab('review');
+  };
 
+  /**
+   * Updates an existing `JobApplicationRecord` in `localStorage` and local state.
+   */
+  const handleUpdateApplication = (nextRecord: JobApplicationRecord) => {
+    jobStore.upsert(nextRecord);
+    setApplications(jobStore.getAll());
+  };
+
+  /**
+   * Marks a job application as `'applied'` and navigates to the tracker table.
+   */
+  const handleMarkAsApplied = (id: string) => {
+    jobStore.markAsApplied(id);
+    setApplications(jobStore.getAll());
+    setActiveTab('tracker');
+  };
+
+  /**
+   * Updates the pipeline stage for a tracked job application.
+   */
+  const handleChangeStage = (id: string, stage: ApplicationStage) => {
+    jobStore.updateStage(id, stage);
+    setApplications(jobStore.getAll());
+  };
+
+  /**
+   * Deletes a job application and selects a remaining draft (or seeds a fresh one).
+   */
+  const handleDeleteApplication = (id: string) => {
+    jobStore.deleteById(id);
+    let remaining = jobStore.getAll();
+    if (remaining.length === 0) {
+      const fresh = jobStore.createFromMaster(masterResume);
+      remaining = [fresh];
+    }
+    setApplications(remaining);
+    if (activeApplicationId === id) {
+      setActiveApplicationId(remaining[0].id);
+    }
+  };
+
+  const activeApplication =
+    applications.find((item) => item.id === activeApplicationId) || applications[0];
+
+  /**
+   * Renders the compact backend status pill for the top navigation bar.
+   */
+  function renderCompactHealthBadge() {
+    if (healthLoading) {
+      return <span className="badge badge-loading">Backend: Connecting...</span>;
+    }
     if (health) {
-      return (
-        <div>
-          <span className="badge badge-online">Connected (HTTP 200 OK)</span>
-          <p style={{ fontSize: '0.85rem', color: '#4b5563', margin: '0.4rem 0 0.2rem 0' }}>
-            <strong>Environment:</strong> {health.environment} | <strong>Uptime:</strong>{' '}
-            {health.uptimeSeconds}s
-          </p>
-        </div>
-      );
+      return <span className="badge badge-online">Backend: Online ({health.uptimeSeconds}s)</span>;
     }
+    return <span className="badge badge-error">Backend: Offline</span>;
+  }
 
-    if (error) {
-      return (
-        <div>
-          <span className="badge badge-error">Disconnected</span>
-          <p style={{ fontSize: '0.8rem', color: '#dc2626', marginTop: '0.4rem', marginBottom: 0 }}>
-            {error}
-          </p>
-        </div>
-      );
-    }
-
-    return null;
+  let pingCursor = 'pointer';
+  let pingLabel = 'Ping Backend Again';
+  if (healthLoading) {
+    pingCursor = 'not-allowed';
+    pingLabel = 'Pinging Server...';
   }
 
   return (
-    <div style={{ maxWidth: '960px', margin: '0 auto', padding: '1.5rem' }}>
-      <header style={{ marginBottom: '1.5rem', textAlign: 'center' }}>
-        <h1 style={{ fontSize: '1.8rem', color: '#111827', margin: '0 0 0.5rem 0' }}>
-          Resume Builder &amp; Job Application Planner
-        </h1>
-        <p style={{ color: '#4b5563', margin: 0, fontSize: '0.95rem' }}>
-          AI-driven resume tailoring with LangChain multi-provider failover architecture.
-        </p>
-      </header>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {/* Top Workspace Bar (Hidden when printing) */}
+      <header
+        className="card no-print"
+        style={{
+          padding: '0.85rem 1.25rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '12px',
+        }}
+      >
+        <div>
+          <h1 style={{ fontSize: '1.25rem', color: '#111827', margin: 0 }}>
+            Resume Builder &amp; Job Application Planner
+          </h1>
+          <p style={{ color: '#6b7280', margin: '2px 0 0 0', fontSize: '0.8rem' }}>
+            Tailor against job postings, confirm AI diffs, and track pending applications.
+          </p>
+        </div>
 
-      {/* Connectivity & System Health Status */}
-      <div className="card" style={{ marginBottom: '1.5rem' }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '0.75rem',
-          }}
-        >
-          <h2 style={{ fontSize: '1rem', margin: 0, color: '#374151' }}>System Status</h2>
+        <nav style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <button
-            onClick={handlePingBackend}
-            disabled={loading}
-            style={{
-              fontSize: '0.75rem',
-              padding: '4px 10px',
-              borderRadius: '6px',
-              border: '1px solid #d1d5db',
-              backgroundColor: '#f9fafb',
-              cursor: getPingButtonCursor(),
-            }}
+            type="button"
+            onClick={() => setActiveTab('review')}
+            style={getTabButtonStyle(activeTab === 'review')}
           >
-            {getPingButtonLabel()}
+            Resume Review
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('master')}
+            style={getTabButtonStyle(activeTab === 'master')}
+          >
+            Master Resume
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('tracker')}
+            style={getTabButtonStyle(activeTab === 'tracker')}
+          >
+            Applications ({applications.length})
+          </button>
+        </nav>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <button
+            type="button"
+            onClick={() => setShowHealthDrawer((prev) => !prev)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+            }}
+            title="Click to inspect or refresh server health details"
+          >
+            {renderCompactHealthBadge()}
           </button>
         </div>
+      </header>
 
-        <div className="status-grid">
-          <div className="status-item">
-            <h3>Frontend (Client)</h3>
-            <span className="badge badge-online">Online (Vite + React + TS)</span>
-            <p style={{ fontSize: '0.85rem', color: '#6b7280', marginTop: '0.5rem', marginBottom: 0 }}>
-              Port 5173
-            </p>
+      {/* Collapsible System Status Drawer */}
+      {showHealthDrawer && (
+        <div className="card no-print" style={{ padding: '1rem 1.25rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '0.75rem',
+            }}
+          >
+            <h2 style={{ fontSize: '0.95rem', margin: 0, color: '#374151' }}>
+              System Connectivity Diagnostics
+            </h2>
+            <button
+              type="button"
+              onClick={handlePingBackend}
+              disabled={healthLoading}
+              style={{
+                fontSize: '0.75rem',
+                padding: '4px 10px',
+                borderRadius: '6px',
+                border: '1px solid #d1d5db',
+                backgroundColor: '#f9fafb',
+                cursor: pingCursor,
+              }}
+            >
+              {pingLabel}
+            </button>
           </div>
 
-          <div className="status-item">
-            <h3>Backend (Server)</h3>
-            {renderBackendStatus()}
+          <div className="status-grid">
+            <div className="status-item">
+              <h3>Frontend (Client)</h3>
+              <span className="badge badge-online">Online (Vite + React + TS)</span>
+              <p style={{ fontSize: '0.82rem', color: '#6b7280', marginTop: '0.4rem', marginBottom: 0 }}>
+                LocalStorage Persistence Active
+              </p>
+            </div>
+
+            <div className="status-item">
+              <h3>Backend (Server)</h3>
+              {health && (
+                <p style={{ fontSize: '0.82rem', color: '#4b5563', margin: '0.2rem 0 0 0' }}>
+                  <strong>Environment:</strong> {health.environment} | <strong>Uptime:</strong>{' '}
+                  {health.uptimeSeconds}s
+                </p>
+              )}
+              {healthError && (
+                <p style={{ fontSize: '0.82rem', color: '#dc2626', margin: '0.2rem 0 0 0' }}>
+                  {healthError}
+                </p>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Chatbot Window */}
-      <ChatWindow />
+      {/* Active Workspace Tab */}
+      {activeTab === 'review' && activeApplication && (
+        <ResumeReviewWorkspace
+          application={activeApplication}
+          masterResume={masterResume}
+          allApplications={applications}
+          onSelectApplication={(id) => setActiveApplicationId(id)}
+          onCreateNewApplication={handleCreateNewApplication}
+          onUpdateApplication={handleUpdateApplication}
+          onUpdateMasterResume={handleUpdateMasterResume}
+          onMarkAsApplied={handleMarkAsApplied}
+        />
+      )}
+
+      {activeTab === 'master' && (
+        <MasterResumeView
+          masterResume={masterResume}
+          onChangeMasterResume={handleUpdateMasterResume}
+          onResetDefault={handleResetMasterDefault}
+          onStartJobApplication={handleCreateNewApplication}
+        />
+      )}
+
+      {activeTab === 'tracker' && (
+        <ApplicationTrackerTable
+          applications={applications}
+          activeApplicationId={activeApplicationId}
+          onOpenApplication={(id) => {
+            setActiveApplicationId(id);
+            setActiveTab('review');
+          }}
+          onCreateApplication={handleCreateNewApplication}
+          onMarkAsApplied={handleMarkAsApplied}
+          onChangeStage={handleChangeStage}
+          onDeleteApplication={handleDeleteApplication}
+        />
+      )}
     </div>
   );
 }

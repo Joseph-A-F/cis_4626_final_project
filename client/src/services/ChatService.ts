@@ -1,14 +1,15 @@
 /**
  * @file ChatService.ts
  * @description Frontend client service managing chat communication, real-time SSE streaming feeds,
- * and failover event dispatching.
+ * resume suggestion events, and failover event dispatching.
  *
  * Purpose:
  * Isolates all `/api/chat` network and Server-Sent Events (SSE) stream-parsing details from
  * React UI components and hooks.
  *
  * How it accomplishes this:
- * 1. Uses `fetch` + `ReadableStream` to consume SSE events (`status`, `failover`, `meta`, `token`, `done`, `error`).
+ * 1. Uses `fetch` + `ReadableStream` to consume SSE events (`status`, `failover`, `meta`, `token`,
+ *    `gap_report`, `suggestion`, `done`, `error`).
  * 2. Extracts SSE block parsing and event dispatch into small, readable helper methods.
  * 3. Delegates standard JSON REST calls (`getAvailableModels`, `deleteMockRuntime`) through `ApiClient`.
  */
@@ -16,11 +17,26 @@
 import { ApiClient } from '../core/ApiClient';
 import { ConfigService } from '../core/ConfigService';
 import {
+  ChatAttachment,
   FailoverNotice,
   ModelConfigStatus,
   ProviderMetadata,
   StreamStatusNotice,
 } from '../types/chat';
+import {
+  GapReportSummary,
+  ResumeContextPayload,
+  ResumeEditSuggestion,
+} from '../types/resume';
+
+/**
+ * Outbound chat turn shape accepted by `ChatService.streamMessage()`.
+ */
+export interface OutboundChatMessage {
+  role: string;
+  content: string;
+  attachments?: ChatAttachment[];
+}
 
 /**
  * Callback handlers invoked during SSE chat streaming.
@@ -30,8 +46,18 @@ export interface ChatServiceCallbacks {
   onMeta?: (meta: ProviderMetadata) => void;
   onToken?: (token: string) => void;
   onFailover?: (event: FailoverNotice) => void;
+  onGapReport?: (report: GapReportSummary) => void;
+  onSuggestion?: (suggestion: ResumeEditSuggestion) => void;
   onDone?: () => void;
   onError?: (error: string) => void;
+}
+
+/**
+ * Optional workspace context transmitted alongside a chat stream request.
+ */
+export interface ChatStreamOptions {
+  /** Active Master + tailored resume snapshot for live AI diff generation. */
+  resumeContext?: ResumeContextPayload;
 }
 
 /**
@@ -69,13 +95,19 @@ export class ChatService {
    * Initiates a real-time Server-Sent Events (SSE) streaming chat request.
    *
    * @param messages - Complete conversation history array to send to the backend.
-   * @param callbacks - Event callbacks for incremental tokens, provider metadata, and failover warnings.
+   * @param callbacks - Event callbacks for incremental tokens, suggestions, gaps, and failover warnings.
+   * @param options - Optional workspace resume snapshot enabling live AI diff suggestions.
    */
   public async streamMessage(
-    messages: { role: string; content: string }[],
-    callbacks: ChatServiceCallbacks = {}
+    messages: OutboundChatMessage[],
+    callbacks: ChatServiceCallbacks = {},
+    options?: ChatStreamOptions
   ): Promise<void> {
     const url = `${this.baseUrl}/api/chat/stream`;
+    const requestPayload: Record<string, unknown> = { messages };
+    if (options && options.resumeContext) {
+      requestPayload.resumeContext = options.resumeContext;
+    }
 
     const response = await fetch(url, {
       method: 'POST',
@@ -83,7 +115,7 @@ export class ChatService {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
       },
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify(requestPayload),
     });
 
     if (!response.ok) {
@@ -213,6 +245,16 @@ export class ChatService {
         case 'token':
           if (typeof parsed.chunk === 'string' && callbacks.onToken) {
             callbacks.onToken(parsed.chunk);
+          }
+          break;
+        case 'gap_report':
+          if (callbacks.onGapReport) {
+            callbacks.onGapReport(parsed as unknown as GapReportSummary);
+          }
+          break;
+        case 'suggestion':
+          if (callbacks.onSuggestion) {
+            callbacks.onSuggestion(parsed as unknown as ResumeEditSuggestion);
           }
           break;
         case 'done':

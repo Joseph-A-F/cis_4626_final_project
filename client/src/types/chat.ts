@@ -1,15 +1,30 @@
 /**
  * @file chat.ts
- * @description Type definitions for client-side chat messages, provider branding, and failover notifications.
+ * @description Type definitions for client-side chat messages, attachments, provider branding, and SSE events.
  *
  * Purpose:
  * Establishes shared TypeScript interfaces between `ChatService`, custom hooks, theme utilities,
- * and chat UI components so SSE events and message state remain strongly typed.
+ * and chat UI components so SSE events (including resume suggestions and gap reports) remain strongly typed.
  *
  * How it accomplishes this:
  * Exports data structures mirroring the backend's SSE event payloads (`ProviderMetadata`,
- * `FailoverNotice`, `StreamStatusNotice`, `ModelConfigStatus`) and UI message items (`ChatMessage`).
+ * `FailoverNotice`, `StreamStatusNotice`, `ModelConfigStatus`, `GapReportSummary`, `ResumeEditSuggestion`)
+ * and UI message items (`ChatMessage`, `ChatAttachment`).
  */
+
+/**
+ * Job posting file attachment sent with a chat message (PDF or screenshot image).
+ */
+export interface ChatAttachment {
+  /** Attachment type determining backend extraction vs. multimodal vision handling. */
+  kind: 'pdf' | 'image';
+  /** Original file name chosen by the user. */
+  fileName: string;
+  /** Validated MIME type (`application/pdf`, `image/png`, `image/jpeg`, `image/webp`). */
+  mimeType: string;
+  /** Base64-encoded file contents without the `data:` URL prefix. */
+  base64Data: string;
+}
 
 /**
  * Brand and model identity metadata for the active LLM provider handling a response.
@@ -73,4 +88,10 @@ export interface ChatMessage {
   provider?: ProviderMetadata;
   isStreaming?: boolean;
   statusMessage?: string;
+  /** Metadata chips for uploaded PDFs/screenshots attached to a user turn. */
+  attachments?: Array<{ kind: 'pdf' | 'image'; fileName: string; mimeType: string }>;
+  /** Count of AI resume edit suggestions emitted during this assistant turn. */
+  suggestionCount?: number;
+  /** Count of skill gaps flagged during this assistant turn. */
+  gapCount?: number;
 }

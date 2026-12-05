@@ -1,21 +1,27 @@
 /**
  * @file ChatWindow.tsx
  * @description Central chatbot window component composing the header, model diagnostics panel,
- * failover alerts, message list, and input form.
+ * failover alerts, message list, and input form with optional resume-workspace synchronization.
  *
  * Purpose:
- * Provides the top-level interactive chat interface for sending prompts, inspecting LLM
- * priority-chain readiness, and displaying streaming responses and failover alerts.
+ * Provides the interactive chat interface for sending prompts, uploading job posting PDFs or
+ * screenshots, inspecting LLM priority-chain readiness, and routing AI edit suggestions to the resume pane.
  *
  * How it accomplishes this:
- * 1. Delegates streaming state and backend communication to the `useChatStream` hook.
- * 2. Manages local toggle state for the collapsible `ModelStatusPanel`.
+ * 1. Delegates streaming state, attachments, and SSE tool-call routing to `useChatStream`.
+ * 2. Manages local toggle state for `ModelStatusPanel` and `ProviderFailoverBanner`.
  * 3. Renders `ChatHeader`, `ModelStatusPanel`, `ProviderFailoverBanner`, `ChatMessageList`, and `ChatInput`.
  */
 
 import React, { useMemo, useState } from 'react';
 import { ChatService } from '../../services/ChatService';
 import { useChatStream } from '../../hooks/useChatStream';
+import { ChatMessage } from '../../types/chat';
+import {
+  GapReportSummary,
+  ResumeContextPayload,
+  ResumeEditSuggestion,
+} from '../../types/resume';
 import { ChatHeader } from './ChatHeader';
 import { ChatMessageList } from './ChatMessageList';
 import { ChatInput } from './ChatInput';
@@ -26,13 +32,43 @@ import { ModelStatusPanel } from './ModelStatusPanel';
  * Props for the `ChatWindow` component.
  */
 interface ChatWindowProps {
+  /** Optional injected `ChatService` instance for testing. */
   chatService?: ChatService;
+  /** Unique session key (e.g., active `JobApplicationRecord.id`) to reload chat history on switch. */
+  sessionKey?: string;
+  /** Persisted chat history for the active job application. */
+  initialMessages?: ChatMessage[];
+  /** Live Master + tailored resume context sent with each chat request. */
+  resumeContext?: ResumeContextPayload;
+  /** Callback invoked when message history updates. */
+  onMessagesChange?: (messages: ChatMessage[]) => void;
+  /** Callback invoked when the AI emits a confirmable resume suggestion over SSE. */
+  onSuggestionReceived?: (suggestion: ResumeEditSuggestion) => void;
+  /** Callback invoked when the AI emits a job-posting gap report over SSE. */
+  onGapReportReceived?: (report: GapReportSummary) => void;
+  /** Optional controlled prompt text prefilled from a left-pane `[GAP]` slot. */
+  draftPrompt?: string;
+  /** Updates `draftPrompt` when the user types or sends a message. */
+  onDraftPromptChange?: (nextText: string) => void;
+  /** Optional outer height style when mounted inside the split-pane workspace. */
+  fullHeight?: boolean;
 }
 
 /**
- * Interactive chatbot window managing message streaming, failover notices, and model readiness.
+ * Interactive chatbot window managing message streaming, attachments, failover notices, and resume sync.
  */
-export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
+export const ChatWindow: React.FC<ChatWindowProps> = ({
+  chatService,
+  sessionKey,
+  initialMessages,
+  resumeContext,
+  onMessagesChange,
+  onSuggestionReceived,
+  onGapReportReceived,
+  draftPrompt,
+  onDraftPromptChange,
+  fullHeight = false,
+}) => {
   // Memoize the default ChatService instance so effect dependencies stay stable across renders.
   const resolvedChatService = useMemo(() => {
     if (chatService) {
@@ -62,7 +98,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
     handleClearNotices,
     handleClearChat,
     handleDeleteMockTemp,
-  } = useChatStream(resolvedChatService);
+  } = useChatStream(resolvedChatService, {
+    sessionKey,
+    initialMessages,
+    resumeContext,
+    onMessagesChange,
+    onSuggestionReceived,
+    onGapReportReceived,
+  });
 
   /**
    * Toggles visibility of the collapsible backend model diagnostics panel.
@@ -117,6 +160,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
 
   const hasErrorOrFailover = failoverNotices.length > 0 || streamError !== null;
 
+  let containerHeight: string | undefined;
+  let marginTop = '1.5rem';
+  if (fullHeight) {
+    containerHeight = '100%';
+    marginTop = '0';
+  }
+
   return (
     <div
       className="chat-window-card"
@@ -128,7 +178,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        marginTop: '1.5rem',
+        marginTop,
+        height: containerHeight,
       }}
     >
       <ChatHeader
@@ -186,9 +237,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({ chatService }) => {
 
       {/* Input Form */}
       <ChatInput
-        onSendMessage={(content) => void handleSendMessage(content)}
+        onSendMessage={(content, attachments) => void handleSendMessage(content, attachments)}
         disabled={isStreaming}
         loadingLabel={inputLoadingLabel}
+        controlledText={draftPrompt}
+        onControlledTextChange={onDraftPromptChange}
       />
     </div>
   );
