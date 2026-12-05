@@ -15,7 +15,7 @@
 import { Request, Response } from 'express';
 import { BaseController } from './BaseController.js';
 import { ChatService, IChatService } from '../services/ChatService.js';
-import { ChatInputMessage } from '../services/LlmService.js';
+import { ChatInputMessage, ResumeContextPayload } from '../services/LlmService.js';
 
 /**
  * HTTP controller exposing chat streaming (SSE), non-streaming chat, mock cleanup, and model status routes.
@@ -55,7 +55,7 @@ export class ChatController extends BaseController {
 
   /**
    * Handles real-time streaming chat via Server-Sent Events (SSE).
-   * Emits `status`, `failover`, `meta`, `token`, and `done` events as the stream progresses.
+   * Emits `status`, `failover`, `meta`, `token`, `gap_report`, `suggestion`, and `done` events.
    */
   public async handleStream(req: Request, res: Response): Promise<void> {
     const messages = this.validateChatMessages(req);
@@ -64,6 +64,7 @@ export class ChatController extends BaseController {
       return;
     }
 
+    const resumeContext = this.extractResumeContext(req);
     this.configureSseHeaders(res);
 
     const abortController = new AbortController();
@@ -98,8 +99,15 @@ export class ChatController extends BaseController {
           onChunk: (chunk) => {
             sendEvent('token', { chunk });
           },
+          onGapReport: (report) => {
+            sendEvent('gap_report', report);
+          },
+          onSuggestion: (suggestion) => {
+            sendEvent('suggestion', suggestion);
+          },
         },
-        abortController.signal
+        abortController.signal,
+        { resumeContext }
       );
 
       sendEvent('done', { status: 'completed' });
@@ -158,6 +166,17 @@ export class ChatController extends BaseController {
       return null;
     }
     return body.messages as ChatInputMessage[];
+  }
+
+  /**
+   * Safely extracts optional `resumeContext` workspace snapshot from the request body.
+   */
+  private extractResumeContext(req: Request): ResumeContextPayload | undefined {
+    const body = req.body as { resumeContext?: unknown } | undefined;
+    if (!body || !body.resumeContext || typeof body.resumeContext !== 'object') {
+      return undefined;
+    }
+    return body.resumeContext as ResumeContextPayload;
   }
 
   /**

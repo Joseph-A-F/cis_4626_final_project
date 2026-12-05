@@ -14,7 +14,15 @@
  */
 
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { AIMessage, BaseMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { Runnable } from '@langchain/core/runnables';
+import { DynamicStructuredTool } from '@langchain/core/tools';
+import {
+  AIMessage,
+  BaseMessage,
+  ContentBlock,
+  HumanMessage,
+  SystemMessage,
+} from '@langchain/core/messages';
 import { ChatAnthropic } from '@langchain/anthropic';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { ChatOllama } from '@langchain/ollama';
@@ -26,6 +34,7 @@ import {
   ModelChainEntry,
   StreamStatusEvent,
 } from '../../types/llm.js';
+import { ParsedToolInvocation } from './ResumeToolRegistry.js';
 
 /**
  * Configuration options for `LangChainStreamRunner`.
@@ -45,6 +54,25 @@ interface StreamProgressState {
   lastActivityAt: number;
   hasOpenedStream: boolean;
   hasReceivedText: boolean;
+}
+
+/**
+ * Optional tool-binding hooks passed into `LangChainStreamRunner.streamModel()`.
+ */
+export interface StreamModelToolOptions {
+  /** LangChain tools bound to the model when workspace resume context is present. */
+  tools?: DynamicStructuredTool[];
+  /** Callback invoked with completed tool calls accumulated during streaming. */
+  onToolCalls?: (invocations: ParsedToolInvocation[]) => void;
+}
+
+/**
+ * Mutable accumulator tracking partial streamed `tool_call_chunks` and complete `tool_calls`.
+ */
+interface AccumulatedToolEntry {
+  name: string;
+  rawArgs: string;
+  parsedArgs?: Record<string, unknown>;
 }
 
 /**
@@ -116,10 +144,12 @@ export class LangChainStreamRunner {
     messages: ChatInputMessage[],
     onChunk: (chunk: string) => void,
     onStatus?: (status: StreamStatusEvent) => void,
-    externalAbortSignal?: AbortSignal
+    externalAbortSignal?: AbortSignal,
+    toolOptions?: StreamModelToolOptions
   ): Promise<string> {
     const model = this.modelFactory(entry, this.config);
     const langChainMessages = this.toLangChainMessages(messages);
+    const runnable = this.resolveRunnable(model, toolOptions?.tools);
     const attemptController = new AbortController();
 
     // Forward external client disconnects onto the per-attempt controller so upstream calls cancel.
@@ -148,7 +178,7 @@ export class LangChainStreamRunner {
 
     try {
       const stream = await this.raceWithTimeoutAndAbort(
-        model.stream(langChainMessages, { signal: attemptController.signal }),
+        runnable.stream(langChainMessages, { signal: attemptController.signal }),
         this.requestTimeoutMs,
         attemptController.signal,
         () => {
@@ -166,7 +196,8 @@ export class LangChainStreamRunner {
         stream,
         attemptController,
         progress,
-        onChunk
+        onChunk,
+        toolOptions?.onToolCalls
       );
     } finally {
       if (waitTimer) {
@@ -179,6 +210,19 @@ export class LangChainStreamRunner {
   }
 
   /**
+   * Binds resume-editing tools to the chat model when provided and supported.
+   */
+  private resolveRunnable(
+    model: BaseChatModel,
+    tools?: DynamicStructuredTool[]
+  ): Runnable {
+    if (tools && tools.length > 0 && typeof model.bindTools === 'function') {
+      return model.bindTools(tools);
+    }
+    return model;
+  }
+
+  /**
    * Consumes chunks from an opened async iterable stream until completion or timeout/abort.
    */
   private async consumeStreamChunks(
@@ -186,10 +230,12 @@ export class LangChainStreamRunner {
     stream: AsyncIterable<unknown>,
     attemptController: AbortController,
     progress: StreamProgressState,
-    onChunk: (chunk: string) => void
+    onChunk: (chunk: string) => void,
+    onToolCalls?: (invocations: ParsedToolInvocation[]) => void
   ): Promise<string> {
     const iterator = stream[Symbol.asyncIterator]();
     let accumulatedText = '';
+    const toolMap = new Map<string, AccumulatedToolEntry>();
 
     try {
       while (true) {
@@ -210,6 +256,7 @@ export class LangChainStreamRunner {
         }
 
         progress.lastActivityAt = Date.now();
+        this.collectToolChunks(nextResult.value, toolMap);
         const text = this.extractChunkText(nextResult.value);
         if (text) {
           progress.hasReceivedText = true;
@@ -222,6 +269,13 @@ export class LangChainStreamRunner {
       if (iterator.return) {
         const closePromise = iterator.return();
         await closePromise.catch(() => {});
+      }
+    }
+
+    if (onToolCalls && toolMap.size > 0) {
+      const parsedTools = this.finalizeToolInvocations(toolMap);
+      if (parsedTools.length > 0) {
+        onToolCalls(parsedTools);
       }
     }
 
@@ -415,13 +469,115 @@ export class LangChainStreamRunner {
   }
 
   /**
-   * Converts domain chat messages into LangChain `BaseMessage` instances.
+   * Accumulates partial `tool_call_chunks` and complete `tool_calls` from an `AIMessageChunk`.
+   */
+  private collectToolChunks(
+    chunk: unknown,
+    toolMap: Map<string, AccumulatedToolEntry>
+  ): void {
+    if (!chunk || typeof chunk !== 'object') {
+      return;
+    }
+
+    const record = chunk as {
+      tool_call_chunks?: Array<{
+        index?: number;
+        id?: string;
+        name?: string;
+        args?: string;
+      }>;
+      tool_calls?: Array<{
+        id?: string;
+        name?: string;
+        args?: Record<string, unknown>;
+      }>;
+    };
+
+    if (Array.isArray(record.tool_call_chunks)) {
+      for (let i = 0; i < record.tool_call_chunks.length; i++) {
+        const tc = record.tool_call_chunks[i];
+        let key = `idx-${i}`;
+        if (tc.index !== undefined) {
+          key = `idx-${tc.index}`;
+        } else if (tc.id) {
+          key = tc.id;
+        }
+
+        const existing = toolMap.get(key) || { name: '', rawArgs: '' };
+        if (tc.name) {
+          existing.name = tc.name;
+        }
+        if (typeof tc.args === 'string') {
+          existing.rawArgs += tc.args;
+        }
+        toolMap.set(key, existing);
+      }
+    }
+
+    if (Array.isArray(record.tool_calls)) {
+      for (let i = 0; i < record.tool_calls.length; i++) {
+        const tc = record.tool_calls[i];
+        if (!tc.name) {
+          continue;
+        }
+        const key = tc.id || `complete-${i}-${tc.name}`;
+        const existing = toolMap.get(key) || { name: tc.name, rawArgs: '' };
+        existing.name = tc.name;
+        if (tc.args && typeof tc.args === 'object') {
+          existing.parsedArgs = tc.args;
+        }
+        toolMap.set(key, existing);
+      }
+    }
+  }
+
+  /**
+   * Converts accumulated raw tool call buffers into parsed `ParsedToolInvocation` objects.
+   */
+  private finalizeToolInvocations(
+    toolMap: Map<string, AccumulatedToolEntry>
+  ): ParsedToolInvocation[] {
+    const results: ParsedToolInvocation[] = [];
+
+    for (const entry of toolMap.values()) {
+      if (!entry.name) {
+        continue;
+      }
+
+      if (entry.parsedArgs) {
+        results.push({
+          name: entry.name,
+          args: entry.parsedArgs,
+        });
+        continue;
+      }
+
+      if (entry.rawArgs.trim()) {
+        try {
+          const parsed = JSON.parse(entry.rawArgs) as Record<string, unknown>;
+          if (parsed && typeof parsed === 'object') {
+            results.push({
+              name: entry.name,
+              args: parsed,
+            });
+          }
+        } catch {
+          // Ignore incomplete tool-call JSON fragments when a stream ends early.
+        }
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Converts domain chat messages (including screenshot image attachments) into LangChain `BaseMessage` instances.
    */
   private toLangChainMessages(messages: ChatInputMessage[]): BaseMessage[] {
     return messages.map((message) => {
       switch (message.role) {
         case 'user':
-          return new HumanMessage(message.content);
+          return this.buildHumanMessage(message);
         case 'assistant':
           return new AIMessage(message.content);
         case 'system':
@@ -430,5 +586,36 @@ export class LangChainStreamRunner {
           return new HumanMessage(message.content);
       }
     });
+  }
+
+  /**
+   * Builds a plain or multimodal `HumanMessage` when image screenshot attachments are present.
+   */
+  private buildHumanMessage(message: ChatInputMessage): HumanMessage {
+    const imageAttachments = (message.attachments || []).filter((att) => {
+      return att.kind === 'image';
+    });
+
+    if (imageAttachments.length === 0) {
+      return new HumanMessage(message.content);
+    }
+
+    const contentBlocks: ContentBlock[] = [
+      {
+        type: 'text',
+        text: message.content,
+      },
+    ];
+
+    for (const img of imageAttachments) {
+      contentBlocks.push({
+        type: 'image_url',
+        image_url: {
+          url: `data:${img.mimeType};base64,${img.base64Data}`,
+        },
+      });
+    }
+
+    return new HumanMessage({ content: contentBlocks });
   }
 }

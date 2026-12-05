@@ -21,35 +21,50 @@ import { LLM_PRIORITY_CHAIN } from '../config/llmPriorityChain.js';
 import {
   CanonicalProviderId,
   ChainBuildItem,
+  ChatAttachment,
   ChatInputMessage,
   ChatModelFactory,
   FailoverEvent,
+  GapPlaceholderEvent,
+  GapReportEvent,
   LlmServiceOptions,
   ModelChainEntry,
   ModelConfigIssueCode,
   ModelConfigStatus,
   ProviderMetadata,
+  ResumeContextPayload,
+  ResumeEditSuggestionEvent,
+  ResumeSuggestionOperation,
   StreamExecutionCallbacks,
+  StreamExecutionOptions,
   StreamExecutionResult,
   StreamStatusEvent,
   StreamStatusPhase,
 } from '../types/llm.js';
 import { ProviderChainRegistry } from './llm/ProviderChainRegistry.js';
 import { LlmDiagnostics } from './llm/LlmDiagnostics.js';
-import { LangChainStreamRunner } from './llm/LangChainStreamRunner.js';
+import { LangChainStreamRunner, StreamModelToolOptions } from './llm/LangChainStreamRunner.js';
 import { MockLlmRunner } from './llm/MockLlmRunner.js';
+import { ResumeToolRegistry } from './llm/ResumeToolRegistry.js';
 
 export type {
   CanonicalProviderId,
+  ChatAttachment,
   ChatInputMessage,
   ChatModelFactory,
   FailoverEvent,
+  GapPlaceholderEvent,
+  GapReportEvent,
   LlmServiceOptions,
   ModelChainEntry,
   ModelConfigIssueCode,
   ModelConfigStatus,
   ProviderMetadata,
+  ResumeContextPayload,
+  ResumeEditSuggestionEvent,
+  ResumeSuggestionOperation,
   StreamExecutionCallbacks,
+  StreamExecutionOptions,
   StreamExecutionResult,
   StreamStatusEvent,
   StreamStatusPhase,
@@ -67,6 +82,7 @@ export class LlmService extends BaseService {
   private readonly diagnostics: LlmDiagnostics;
   private readonly streamRunner: LangChainStreamRunner;
   private readonly mockRunner: MockLlmRunner;
+  private readonly toolRegistry: ResumeToolRegistry;
 
   /**
    * Initializes the LLM service with runtime configuration and an ordered model priority chain.
@@ -116,7 +132,8 @@ export class LlmService extends BaseService {
       requestTimeoutMs: this.requestTimeoutMs,
       waitNoticeIntervalMs,
     });
-    this.mockRunner = new MockLlmRunner(config.mockTempDir, mockDelayMs);
+    this.toolRegistry = new ResumeToolRegistry();
+    this.mockRunner = new MockLlmRunner(config.mockTempDir, mockDelayMs, this.toolRegistry);
   }
 
   /**
@@ -158,7 +175,8 @@ export class LlmService extends BaseService {
   public async executeStream(
     messages: ChatInputMessage[],
     callbacks: StreamExecutionCallbacks = {},
-    abortSignal?: AbortSignal
+    abortSignal?: AbortSignal,
+    options?: StreamExecutionOptions
   ): Promise<StreamExecutionResult> {
     const failoverHistory: FailoverEvent[] = [];
     const skippedModels: ModelConfigStatus[] = [];
@@ -191,7 +209,8 @@ export class LlmService extends BaseService {
           metadata,
           messages,
           callbacks,
-          abortSignal
+          abortSignal,
+          options?.resumeContext
         );
 
         return {
@@ -226,14 +245,15 @@ export class LlmService extends BaseService {
   }
 
   /**
-   * Executes a single configured chain entry and emits connecting, metadata, and chunk callbacks.
+   * Executes a single configured chain entry and emits connecting, metadata, tool, and chunk callbacks.
    */
   private async attemptEntryExecution(
     entry: ModelChainEntry,
     metadata: ProviderMetadata,
     messages: ChatInputMessage[],
     callbacks: StreamExecutionCallbacks,
-    abortSignal?: AbortSignal
+    abortSignal?: AbortSignal,
+    resumeContext?: ResumeContextPayload
   ): Promise<string> {
     this.logAttemptStart(entry);
     this.emitConnectingStatus(entry, callbacks.onStatus);
@@ -253,14 +273,30 @@ export class LlmService extends BaseService {
 
     let resultText: string;
     if (entry.providerId === 'mock') {
-      resultText = await this.mockRunner.streamResponse(messages, emitChunk);
+      resultText = await this.mockRunner.streamResponse(
+        messages,
+        emitChunk,
+        resumeContext,
+        callbacks
+      );
     } else {
+      let toolOptions: StreamModelToolOptions | undefined;
+      if (resumeContext) {
+        toolOptions = {
+          tools: this.toolRegistry.getTools(),
+          onToolCalls: (invocations) => {
+            this.toolRegistry.dispatchToolInvocations(invocations, callbacks);
+          },
+        };
+      }
+
       resultText = await this.streamRunner.streamModel(
         entry,
         messages,
         emitChunk,
         callbacks.onStatus,
-        abortSignal
+        abortSignal,
+        toolOptions
       );
     }
 

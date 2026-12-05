@@ -3,23 +3,133 @@
  * @description Shared TypeScript interfaces and type aliases for the backend LLM orchestration tier.
  *
  * Purpose:
- * Centralizes all data transfer objects, configuration diagnostics, streaming callbacks, and
- * provider-chain contracts used across `LlmService` and its supporting helper modules.
+ * Centralizes all data transfer objects, multimodal attachments, resume-tool event payloads,
+ * configuration diagnostics, streaming callbacks, and provider-chain contracts used across
+ * `LlmService` and its supporting helper modules.
  *
  * How it accomplishes this:
- * Defines immutable structural contracts for chat turns, provider metadata, failover events,
- * stream status notices, and model factory overrides without coupling to concrete implementations.
+ * Defines immutable structural contracts for chat turns, job-posting attachments, resume context,
+ * confirmable edit suggestions, gap reports, provider metadata, failover events, and stream callbacks.
  */
 
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { ConfigService } from '../core/ConfigService.js';
 
 /**
- * Represents a single chat turn sent to an LLM provider.
+ * Job posting file attachment sent alongside a chat message (PDF or screenshot image).
+ */
+export interface ChatAttachment {
+  /** Attachment category determining whether text extraction or multimodal image encoding runs. */
+  kind: 'pdf' | 'image';
+  /** Original uploaded file name. */
+  fileName: string;
+  /** Validated MIME type (e.g., `application/pdf`, `image/png`). */
+  mimeType: string;
+  /** Base64-encoded file payload (without data URL prefix). */
+  base64Data: string;
+  /** Plain text extracted server-side from PDF documents when available. */
+  extractedText?: string;
+}
+
+/**
+ * Represents a single chat turn sent to an LLM provider, with optional job-posting attachments.
  */
 export interface ChatInputMessage {
+  /** Author role in the conversation. */
   role: 'user' | 'assistant' | 'system';
+  /** Text message content. */
   content: string;
+  /** Optional PDF or screenshot attachments for job posting transcription. */
+  attachments?: ChatAttachment[];
+}
+
+/**
+ * Lightweight resume and job context payload passed from the client workspace per stream request.
+ */
+export interface ResumeContextPayload {
+  /** Current Master Resume JSON snapshot. */
+  masterResume: Record<string, unknown>;
+  /** Current tailored resume JSON snapshot including user-configured section IDs and bullets. */
+  tailoredResume: Record<string, unknown>;
+  /** Transcribed or pasted job description text if already captured. */
+  jobPostingText?: string;
+  /** Target employer name. */
+  company?: string;
+  /** Target role title. */
+  roleTitle?: string;
+}
+
+/**
+ * Supported edit operations that an AI suggestion event can propose for the left-hand resume pane.
+ */
+export type ResumeSuggestionOperation =
+  | 'replace_bullet'
+  | 'add_bullet'
+  | 'fill_gap'
+  | 'insert_gap'
+  | 'update_summary'
+  | 'add_section';
+
+/**
+ * Structured AI-proposed resume modification emitted over SSE for user confirmation.
+ */
+export interface ResumeEditSuggestionEvent {
+  /** Unique suggestion identifier. */
+  id: string;
+  /** Edit operation type. */
+  operation: ResumeSuggestionOperation;
+  /** Target section ID in the tailored resume. */
+  targetSectionId: string;
+  /** Optional section heading (used when adding a section or fallback matching). */
+  targetSectionHeading?: string;
+  /** Optional target item ID within the section. */
+  targetItemId?: string;
+  /** Optional target bullet ID within the item. */
+  targetBulletId?: string;
+  /** Optional linked gap placeholder ID. */
+  targetGapId?: string;
+  /** Existing bullet/text being modified (empty string for additions). */
+  originalText: string;
+  /** Proposed text awaiting explicit user confirmation. */
+  proposedText: string;
+  /** Brief explanation of why this edit strengthens alignment with the job posting. */
+  rationale: string;
+  /** Pending confirmation state. */
+  status: 'pending';
+  /** ISO-8601 creation timestamp. */
+  createdAt: string;
+}
+
+/**
+ * Gap placeholder item emitted inside a `gap_report` SSE event.
+ */
+export interface GapPlaceholderEvent {
+  /** Unique gap identifier. */
+  id: string;
+  /** Target resume section ID where the `[GAP]` slot belongs. */
+  sectionId: string;
+  /** Required skill or qualification missing from the Master Resume. */
+  requiredSkill: string;
+  /** Clarifying question for the user to answer in chat. */
+  promptQuestion: string;
+  /** Initial lifecycle state. */
+  status: 'open';
+}
+
+/**
+ * Structured gap-analysis summary emitted over SSE after transcribing a job posting.
+ */
+export interface GapReportEvent {
+  /** Extracted employer name, when detected. */
+  company?: string;
+  /** Extracted role title, when detected. */
+  roleTitle?: string;
+  /** Concise list of missing skills or experience gaps. */
+  missingSkills: string[];
+  /** Gap placeholders to insert into the tailored resume. */
+  gaps: GapPlaceholderEvent[];
+  /** Plain-text job posting transcription produced from a PDF or screenshot. */
+  transcribedJobText?: string;
 }
 
 /**
@@ -104,6 +214,16 @@ export interface StreamExecutionCallbacks {
   onMeta?: (meta: ProviderMetadata) => void;
   onChunk?: (chunk: string) => void;
   onFailover?: (event: FailoverEvent) => void;
+  onSuggestion?: (suggestion: ResumeEditSuggestionEvent) => void;
+  onGapReport?: (report: GapReportEvent) => void;
+}
+
+/**
+ * Optional execution context supplied to `LlmService.executeStream()`.
+ */
+export interface StreamExecutionOptions {
+  /** Workspace resume snapshot enabling AI resume-editing tool calls. */
+  resumeContext?: ResumeContextPayload;
 }
 
 /**

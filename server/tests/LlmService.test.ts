@@ -418,4 +418,109 @@ describe('LlmService Unit Tests', () => {
     expect(failovers).toHaveLength(0);
     service.cleanupMockRuntime();
   });
+
+  it('should emit gap_report and suggestion callbacks from tool-call chunks and mock resume fallback', async () => {
+    const testTempDir = path.resolve(process.cwd(), 'temp/test_tools_runtime_' + Date.now());
+    const config = {
+      geminiApiKey: 'test-gemini-key',
+      mockTempDir: testTempDir,
+    } as ConfigService;
+
+    const toolModel = createFakeChatModel([
+      {
+        content: 'Analyzing your resume...',
+        tool_call_chunks: [
+          {
+            index: 0,
+            id: 'call_1',
+            name: 'propose_resume_edit',
+            args: '{"operation":"add_bullet","targetSectionId":"sec-exp",',
+          },
+        ],
+      },
+      {
+        content: ' Done.',
+        tool_call_chunks: [
+          {
+            index: 0,
+            args: '"proposedText":"Built Docker CI/CD pipelines.","rationale":"Matches DevOps requirement"}',
+          },
+        ],
+      },
+    ]);
+
+    const service = new LlmService(config, {
+      modelIds: ['gemini:gemini-2.5-flash'],
+      modelFactory: () => toolModel,
+      mockDelayMs: 0,
+    });
+
+    const receivedSuggestions: string[] = [];
+    const resumeContext = {
+      masterResume: { sections: [] },
+      tailoredResume: {
+        sections: [
+          {
+            id: 'sec-exp',
+            heading: 'Experience',
+            category: 'experience',
+            visible: true,
+            items: [
+              {
+                id: 'item-1',
+                title: 'Engineer',
+                bullets: [{ id: 'bul-1', text: 'Built APIs', isGapPlaceholder: false }],
+              },
+            ],
+          },
+        ],
+      },
+      company: 'Acme',
+      roleTitle: 'DevOps',
+    };
+
+    await service.executeStream(
+      [{ role: 'user', content: 'Analyze this job posting' }],
+      {
+        onSuggestion: (s) => receivedSuggestions.push(s.proposedText),
+      },
+      undefined,
+      { resumeContext }
+    );
+
+    expect(receivedSuggestions).toEqual(['Built Docker CI/CD pipelines.']);
+
+    // Exercise deterministic mock fallback tool emissions
+    const mockOnlyService = new LlmService(
+      { mockTempDir: testTempDir } as ConfigService,
+      {
+        modelIds: ['mock:mock-resume-agent-v1'],
+        mockDelayMs: 0,
+      }
+    );
+
+    let mockGapCount = 0;
+    let mockSuggestionCount = 0;
+    await mockOnlyService.executeStream(
+      [{ role: 'user', content: 'Please tailor my resume for this job posting' }],
+      {
+        onGapReport: (r) => {
+          mockGapCount = r.gaps.length;
+        },
+        onSuggestion: () => {
+          mockSuggestionCount += 1;
+        },
+      },
+      undefined,
+      { resumeContext }
+    );
+
+    expect(mockGapCount).toBeGreaterThan(0);
+    expect(mockSuggestionCount).toBeGreaterThan(0);
+
+    service.cleanupMockRuntime();
+    if (fs.existsSync(testTempDir)) {
+      fs.rmSync(testTempDir, { recursive: true, force: true });
+    }
+  });
 });

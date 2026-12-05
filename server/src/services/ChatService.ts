@@ -1,24 +1,29 @@
 /**
  * @file ChatService.ts
- * @description Domain service handling chatbot message exchanges, prompt shaping, and LLM orchestration.
+ * @description Domain service handling chatbot message exchanges, attachment ingestion, prompt shaping, and LLM orchestration.
  *
  * Purpose:
  * Encapsulates resume-assistant conversation orchestration so HTTP controllers remain decoupled
- * from system prompt management and LLM failover execution.
+ * from system prompt management, PDF/image preprocessing, and LLM failover execution.
  *
  * How it accomplishes this:
  * 1. Defines the `IChatService` contract for controller dependency injection and test stubbing.
- * 2. Injects `LlmService` (or a default instance configured via `ConfigService`).
- * 3. Ensures a domain system prompt is prepended before delegating streaming to `LlmService`.
+ * 2. Preprocesses PDF/screenshot job posting attachments via `JobIngestionService`.
+ * 3. Builds dynamic section-aware system prompts via `ResumeToolRegistry` when `resumeContext` is active.
+ * 4. Delegates streaming and tool-call emission to `LlmService`.
  */
 
 import { BaseService } from './BaseService.js';
 import { ConfigService } from '../core/ConfigService.js';
+import { JobIngestionService } from './JobIngestionService.js';
+import { ResumeToolRegistry } from './llm/ResumeToolRegistry.js';
 import {
   ChatInputMessage,
   LlmService,
   ModelConfigStatus,
+  ResumeContextPayload,
   StreamExecutionCallbacks,
+  StreamExecutionOptions,
   StreamExecutionResult,
 } from './LlmService.js';
 
@@ -29,7 +34,8 @@ export interface IChatService {
   streamChat(
     messages: ChatInputMessage[],
     callbacks: StreamExecutionCallbacks,
-    abortSignal?: AbortSignal
+    abortSignal?: AbortSignal,
+    options?: StreamExecutionOptions
   ): Promise<StreamExecutionResult>;
   cleanupMockRuntime(): void;
   getModelConfigStatuses?(): ModelConfigStatus[];
@@ -37,17 +43,21 @@ export interface IChatService {
 }
 
 /**
- * Domain service coordinating resume-assistant prompt shaping and LLM priority-chain execution.
+ * Domain service coordinating resume-assistant prompt shaping, attachment ingestion, and LLM failover execution.
  */
 export class ChatService extends BaseService implements IChatService {
   private readonly llmService: LlmService;
+  private readonly ingestionService: JobIngestionService;
+  private readonly toolRegistry: ResumeToolRegistry;
 
   /**
-   * Creates a ChatService instance backed by the provided or default `LlmService`.
+   * Creates a ChatService instance backed by the provided or default dependencies.
    */
   constructor(
     config: ConfigService = ConfigService.getInstance(),
-    llmService?: LlmService
+    llmService?: LlmService,
+    ingestionService: JobIngestionService = new JobIngestionService(),
+    toolRegistry: ResumeToolRegistry = new ResumeToolRegistry()
   ) {
     super();
     if (llmService) {
@@ -55,18 +65,25 @@ export class ChatService extends BaseService implements IChatService {
     } else {
       this.llmService = new LlmService(config);
     }
+    this.ingestionService = ingestionService;
+    this.toolRegistry = toolRegistry;
   }
 
   /**
-   * Augments user messages with domain system prompt and executes streaming generation.
+   * Preprocesses attachments, augments messages with a domain system prompt, and executes streaming generation.
    */
   public async streamChat(
     messages: ChatInputMessage[],
     callbacks: StreamExecutionCallbacks,
-    abortSignal?: AbortSignal
+    abortSignal?: AbortSignal,
+    options?: StreamExecutionOptions
   ): Promise<StreamExecutionResult> {
-    const formattedMessages = this.ensureSystemPrompt(messages);
-    return this.llmService.executeStream(formattedMessages, callbacks, abortSignal);
+    const ingestedMessages = await this.ingestionService.preprocessMessages(messages);
+    const formattedMessages = this.ensureSystemPrompt(
+      ingestedMessages,
+      options?.resumeContext
+    );
+    return this.llmService.executeStream(formattedMessages, callbacks, abortSignal, options);
   }
 
   /**
@@ -91,20 +108,25 @@ export class ChatService extends BaseService implements IChatService {
   }
 
   /**
-   * Prepends a resume builder system prompt if one does not already exist.
+   * Prepends a rendered system prompt from `server/src/prompts/` when one is authored and non-empty.
    */
-  private ensureSystemPrompt(messages: ChatInputMessage[]): ChatInputMessage[] {
+  private ensureSystemPrompt(
+    messages: ChatInputMessage[],
+    resumeContext?: ResumeContextPayload
+  ): ChatInputMessage[] {
     const hasSystem = messages.some((m) => m.role === 'system');
     if (hasSystem) {
       return messages;
     }
 
+    const renderedPrompt = this.toolRegistry.buildResumeSystemPrompt(resumeContext);
+    if (!renderedPrompt.trim()) {
+      return messages;
+    }
+
     const defaultSystemMessage: ChatInputMessage = {
       role: 'system',
-      content:
-        'You are an intelligent Job Application and Resume Assistant for the CIS 4626 Resume Builder. ' +
-        'You help users analyze job postings, identify skill gaps against their master resume, ' +
-        'and iterate on tailoring their resume experiences with concise, impactful bullet points.',
+      content: renderedPrompt,
     };
 
     return [defaultSystemMessage, ...messages];

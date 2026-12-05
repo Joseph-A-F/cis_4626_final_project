@@ -68,6 +68,32 @@ class StubChatService implements IChatService {
     callbacks.onChunk?.('Hello');
     callbacks.onChunk?.(' world');
 
+    callbacks.onGapReport?.({
+      company: 'Acme',
+      roleTitle: 'SWE',
+      missingSkills: ['Kubernetes'],
+      gaps: [
+        {
+          id: 'gap-1',
+          sectionId: 'sec-skills',
+          requiredSkill: 'Kubernetes',
+          promptQuestion: 'Have you used Kubernetes?',
+          status: 'open',
+        },
+      ],
+    });
+
+    callbacks.onSuggestion?.({
+      id: 'sug-1',
+      operation: 'replace_bullet',
+      targetSectionId: 'sec-exp',
+      originalText: 'Old bullet',
+      proposedText: 'New tailored bullet',
+      rationale: 'Aligns with posting',
+      status: 'pending',
+      createdAt: timestamp,
+    });
+
     return {
       content: 'Hello world',
       provider: {
@@ -151,6 +177,10 @@ describe('ChatController Integration Tests', () => {
     expect(raw).toContain('event: meta');
     expect(raw).toContain('Google Gemini');
     expect(raw).toContain('event: token');
+    expect(raw).toContain('event: gap_report');
+    expect(raw).toContain('Kubernetes');
+    expect(raw).toContain('event: suggestion');
+    expect(raw).toContain('New tailored bullet');
     expect(raw).toContain('event: done');
   });
 

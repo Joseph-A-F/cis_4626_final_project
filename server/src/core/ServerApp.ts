@@ -52,7 +52,7 @@ export class ServerApp {
    * Configures global middleware such as JSON body parsing and CORS headers.
    */
   private setupMiddleware(): void {
-    this.app.use(express.json());
+    this.app.use(express.json({ limit: '15mb' }));
     this.app.use(
       cors({
         origin: this.configService.corsOrigin,
