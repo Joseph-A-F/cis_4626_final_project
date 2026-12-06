@@ -15,11 +15,19 @@
  *    and provides `getApp()` to expose the Express instance for supertest integration testing.
  */
 
-import express, { Express } from 'express';
+import express, { Express, NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import { Server } from 'http';
 import { IController } from './IController.js';
 import { ConfigService } from './ConfigService.js';
+
+const JSON_BODY_LIMIT = '50mb';
+
+interface ExpressHttpError extends Error {
+  status?: number;
+  statusCode?: number;
+  type?: string;
+}
 
 export class ServerApp {
   /**
@@ -49,16 +57,78 @@ export class ServerApp {
   }
 
   /**
-   * Configures global middleware such as JSON body parsing and CORS headers.
+   * Configures global middleware such as CORS headers, JSON body parsing, and request error handling.
    */
   private setupMiddleware(): void {
-    this.app.use(express.json({ limit: '15mb' }));
     this.app.use(
       cors({
         origin: this.configService.corsOrigin,
         credentials: true,
       })
     );
+    this.app.use(express.json({ limit: JSON_BODY_LIMIT }));
+    this.app.use(this.handleRequestParsingError.bind(this));
+  }
+
+  /**
+   * Formats body-parser errors (such as `PayloadTooLargeError` or malformed JSON) as clean JSON envelopes.
+   */
+  private handleRequestParsingError(
+    err: unknown,
+    _req: Request,
+    res: Response,
+    next: NextFunction
+  ): void {
+    if (!err) {
+      next();
+      return;
+    }
+
+    const httpErr = err as ExpressHttpError;
+    const statusCode = this.resolveErrorStatus(httpErr);
+
+    if (statusCode === 413 || httpErr.type === 'entity.too.large') {
+      console.warn('[ServerApp] Rejected oversized JSON request payload (limit: 50mb).');
+      const responseWithStatus = res.status(413);
+      responseWithStatus.json({
+        success: false,
+        error:
+          'Uploaded request payload exceeds the 50 MB server limit. Please upload a smaller PDF or fewer attachments.',
+      });
+      return;
+    }
+
+    if (statusCode === 400 && httpErr.type === 'entity.parse.failed') {
+      const responseWithStatus = res.status(400);
+      responseWithStatus.json({
+        success: false,
+        error: 'Malformed JSON request body.',
+      });
+      return;
+    }
+
+    let message = 'Internal server error.';
+    if (httpErr instanceof Error && httpErr.message) {
+      message = httpErr.message;
+    }
+    const responseWithStatus = res.status(statusCode);
+    responseWithStatus.json({
+      success: false,
+      error: message,
+    });
+  }
+
+  /**
+   * Extracts a valid HTTP error status code from a middleware error object, defaulting to 500.
+   */
+  private resolveErrorStatus(err: ExpressHttpError): number {
+    if (typeof err.status === 'number' && err.status >= 400) {
+      return err.status;
+    }
+    if (typeof err.statusCode === 'number' && err.statusCode >= 400) {
+      return err.statusCode;
+    }
+    return 500;
   }
 
   /**

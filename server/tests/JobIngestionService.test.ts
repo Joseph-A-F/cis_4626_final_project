@@ -180,4 +180,45 @@ describe('JobIngestionService Unit Tests', () => {
       })
     ).rejects.toThrow('Unsupported image type');
   });
+
+  it('should reject PDF attachments exceeding 25 MB and images exceeding 10 MB', async () => {
+    const service = new JobIngestionService();
+    const oversizedPdfBase64 = 'A'.repeat(34 * 1024 * 1024);
+    const oversizedImageBase64 = 'A'.repeat(14 * 1024 * 1024);
+
+    await expect(
+      service.processAttachment({
+        kind: 'pdf',
+        fileName: 'huge.pdf',
+        mimeType: 'application/pdf',
+        base64Data: oversizedPdfBase64,
+      })
+    ).rejects.toThrow('25 MB PDF upload limit');
+
+    await expect(
+      service.processAttachment({
+        kind: 'image',
+        fileName: 'huge.png',
+        mimeType: 'image/png',
+        base64Data: oversizedImageBase64,
+      })
+    ).rejects.toThrow('10 MB image upload limit');
+  });
+
+  it('should strip optional data URL prefixes when extracting PDF text', async () => {
+    const service = new JobIngestionService();
+    const rawPdf = buildStandardPdf(
+      'BT /F1 12 Tf 40 720 Td (Data URI Prefix OK) Tj ET',
+      false
+    );
+
+    const processed = await service.processAttachment({
+      kind: 'pdf',
+      fileName: 'prefixed.pdf',
+      mimeType: 'application/pdf',
+      base64Data: `data:application/pdf;base64,${rawPdf.toString('base64')}`,
+    });
+
+    expect(processed.extractedText).toContain('Data URI Prefix OK');
+  });
 });

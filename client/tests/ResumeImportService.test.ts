@@ -13,7 +13,10 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ConfigService } from '../src/core/ConfigService';
-import { ResumeImportService } from '../src/services/resume/ResumeImportService';
+import {
+  readPdfFileAsBase64,
+  ResumeImportService,
+} from '../src/services/resume/ResumeImportService';
 import { createDefaultMasterResume } from '../src/services/storage/StorageRepository';
 
 describe('ResumeImportService Client Unit Tests', () => {
@@ -49,5 +52,17 @@ describe('ResumeImportService Client Unit Tests', () => {
     const [calledUrl, init] = fetchSpy.mock.calls[0];
     expect(calledUrl).toContain('/api/resume/import-pdf');
     expect(init?.method).toBe('POST');
+  });
+
+  it('should reject PDF files larger than 25 MB before encoding', async () => {
+    const oversizedFile = {
+      name: 'huge_resume.pdf',
+      type: 'application/pdf',
+      size: 26 * 1024 * 1024,
+    } as File;
+
+    await expect(readPdfFileAsBase64(oversizedFile)).rejects.toThrow(
+      '25 MB PDF upload limit'
+    );
   });
 });

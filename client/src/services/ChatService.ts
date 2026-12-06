@@ -120,6 +120,10 @@ export class ChatService {
 
     if (!response.ok) {
       const errText = await response.text();
+      const extracted = this.extractHttpErrorMessage(errText);
+      if (extracted) {
+        throw new Error(`HTTP ${response.status}: ${extracted}`);
+      }
       throw new Error(`Failed to stream chat: HTTP ${response.status} - ${errText}`);
     }
 
@@ -287,5 +291,26 @@ export class ChatService {
       message = parsed.error;
     }
     callbacks.onError(message);
+  }
+
+  /**
+   * Extracts a clean `error` message from a JSON HTTP error response body when present.
+   */
+  private extractHttpErrorMessage(rawBody: string): string | null {
+    const trimmed = rawBody.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: unknown };
+      if (parsed && typeof parsed.error === 'string' && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      // Fall back to raw response text when non-JSON is returned.
+    }
+
+    return null;
   }
 }

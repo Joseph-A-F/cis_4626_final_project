@@ -24,7 +24,8 @@ import { ChatAttachment, ChatInputMessage } from '../types/llm.js';
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const ALLOWED_PDF_MIME = 'application/pdf';
-const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const LINE_Y_TOLERANCE = 3.0;
 const WORD_SPACE_GAP = 1.5;
@@ -106,10 +107,15 @@ export class JobIngestionService extends BaseService {
     this.validateAttachment(attachment);
 
     if (attachment.kind === 'pdf') {
-      const pdfBuffer = Buffer.from(attachment.base64Data, 'base64');
+      const normalizedBase64 = this.stripDataUrlPrefix(attachment.base64Data);
+      const pdfBuffer = Buffer.from(normalizedBase64, 'base64');
+      if (pdfBuffer.length === 0) {
+        throw new Error(`Attachment "${attachment.fileName}" decoded to an empty PDF file.`);
+      }
       const extractedText = await this.extractTextFromPdfBuffer(pdfBuffer);
       return {
         ...attachment,
+        base64Data: normalizedBase64,
         extractedText,
       };
     }
@@ -151,7 +157,8 @@ export class JobIngestionService extends BaseService {
       const normalizedNewlines = combined.replace(/\n{3,}/g, '\n\n');
       return normalizedNewlines.trim();
     } finally {
-      await loadingTask.destroy();
+      const destroyPromise = loadingTask.destroy();
+      await destroyPromise.catch(() => {});
     }
   }
 
@@ -272,6 +279,19 @@ export class JobIngestionService extends BaseService {
   }
 
   /**
+   * Strips an optional `data:<mime>;base64,` URI prefix from base64 attachment payloads.
+   */
+  private stripDataUrlPrefix(rawBase64: string): string {
+    const trimmed = rawBase64.trim();
+    const commaIndex = trimmed.indexOf(',');
+    if (trimmed.startsWith('data:') && commaIndex !== -1) {
+      const base64Section = trimmed.slice(commaIndex + 1);
+      return base64Section.trim();
+    }
+    return trimmed;
+  }
+
+  /**
    * Validates MIME type, attachment kind, and decoded byte size.
    */
   private validateAttachment(attachment: ChatAttachment): void {
@@ -279,14 +299,15 @@ export class JobIngestionService extends BaseService {
       throw new Error(`Attachment "${attachment.fileName}" is missing base64 data.`);
     }
 
-    const estimatedBytes = Math.floor((attachment.base64Data.length * 3) / 4);
-    if (estimatedBytes > MAX_ATTACHMENT_BYTES) {
-      throw new Error(
-        `Attachment "${attachment.fileName}" exceeds the 10 MB upload limit.`
-      );
-    }
+    const normalizedBase64 = this.stripDataUrlPrefix(attachment.base64Data);
+    const estimatedBytes = Math.floor((normalizedBase64.length * 3) / 4);
 
     if (attachment.kind === 'pdf') {
+      if (estimatedBytes > MAX_PDF_BYTES) {
+        throw new Error(
+          `Attachment "${attachment.fileName}" exceeds the 25 MB PDF upload limit.`
+        );
+      }
       if (attachment.mimeType !== ALLOWED_PDF_MIME) {
         throw new Error(`Invalid PDF MIME type "${attachment.mimeType}".`);
       }
@@ -294,6 +315,11 @@ export class JobIngestionService extends BaseService {
     }
 
     if (attachment.kind === 'image') {
+      if (estimatedBytes > MAX_IMAGE_BYTES) {
+        throw new Error(
+          `Attachment "${attachment.fileName}" exceeds the 10 MB image upload limit.`
+        );
+      }
       if (!ALLOWED_IMAGE_MIMES.has(attachment.mimeType)) {
         throw new Error(
           `Unsupported image type "${attachment.mimeType}". Allowed: PNG, JPEG, WebP.`

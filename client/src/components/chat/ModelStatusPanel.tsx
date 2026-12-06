@@ -175,6 +175,7 @@ export const ModelStatusPanel: React.FC<ModelStatusPanelProps> = ({
   return (
     <div
       style={{
+        flexShrink: 0,
         borderBottom: '1px solid #e5e7eb',
         backgroundColor: '#f8fafc',
         padding: '12px 16px',
@@ -231,7 +232,15 @@ export const ModelStatusPanel: React.FC<ModelStatusPanelProps> = ({
         </div>
       )}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '6px',
+          maxHeight: '220px',
+          overflowY: 'auto',
+        }}
+      >
         {models.map((item, idx) => renderModelCard(item, idx))}
       </div>
     </div>

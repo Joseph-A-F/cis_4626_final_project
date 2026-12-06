@@ -1,1 +1,5 @@
 - Tool/Calling
+  - Why it fits better 
+  - Edge Cases 
+    - Some providerss emit incremental tool_call_chunks or whole tool_calls while local models may not be compatible with tool calls at all. 
+    - 

@@ -86,6 +86,7 @@ body {
 }
 
 .split-pane-right .chat-messages-scroll {
+  min-height: 0 !important;
   max-height: none !important;
 }
 

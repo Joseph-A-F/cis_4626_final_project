@@ -150,6 +150,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
     <div
       className="chat-window-header"
       style={{
+        flexShrink: 0,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',

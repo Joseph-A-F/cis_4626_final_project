@@ -412,11 +412,17 @@ export function useChatStream(
       streamClosedCleanly = true;
       const errorMsg = extractErrorMessage(err, 'Failed to connect to chat API');
       setStreamError(errorMsg);
+
+      let displayError = `⚠️ Network error: ${errorMsg}. Is the backend running?`;
+      if (errorMsg.startsWith('HTTP ')) {
+        displayError = `⚠️ Error: ${errorMsg}`;
+      }
+
       setMessages((prev) => {
         const next = updateMessageById(prev, assistantPlaceholderId, (msg) => {
           return {
             ...msg,
-            content: `⚠️ Network error: ${errorMsg}. Is the backend running?`,
+            content: displayError,
             isStreaming: false,
             statusMessage: undefined,
           };

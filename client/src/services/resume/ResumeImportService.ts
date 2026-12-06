@@ -28,6 +28,8 @@ export interface ResumeImportResponse {
   parserLabel: string;
 }
 
+const MAX_RESUME_PDF_BYTES = 25 * 1024 * 1024;
+
 /**
  * Reads a browser `File` into a base64 string (without data URL prefix).
  */
@@ -37,6 +39,16 @@ export function readPdfFileAsBase64(file: File): Promise<string> {
     const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
     if (!isPdf) {
       reject(new Error('Please select a valid .pdf resume file.'));
+      return;
+    }
+
+    if (file.size > MAX_RESUME_PDF_BYTES) {
+      const mb = (file.size / (1024 * 1024)).toFixed(1);
+      reject(
+        new Error(
+          `"${file.name}" (${mb} MB) exceeds the 25 MB PDF upload limit.`
+        )
+      );
       return;
     }
 

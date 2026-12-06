@@ -198,4 +198,23 @@ describe('ChatService Client Unit Tests', () => {
     expect(suggestions[0].proposedText).toBe('Docker & Kubernetes');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('should surface JSON error messages from 413 Payload Too Large responses', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: 'Uploaded request payload exceeds the 50 MB server limit.',
+        }),
+        {
+          status: 413,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      )
+    );
+
+    await expect(
+      chatService.streamMessage([{ role: 'user', content: 'Upload large PDF' }])
+    ).rejects.toThrow('HTTP 413: Uploaded request payload exceeds the 50 MB server limit.');
+  });
 });

@@ -31,6 +31,29 @@ interface ChatInputProps {
 }
 
 const ACCEPTED_FILE_TYPES = '.pdf,image/png,image/jpeg,image/webp';
+const MAX_PDF_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 35 * 1024 * 1024;
+
+interface ParsedAttachmentResult {
+  attachment: ChatAttachment | null;
+  error?: string;
+}
+
+/**
+ * Formats a byte count into a human-readable megabyte string.
+ */
+function formatMegabytes(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(1)} MB`;
+}
+
+/**
+ * Estimates decoded byte length for an existing base64 attachment payload.
+ */
+function estimateAttachmentBytes(attachment: ChatAttachment): number {
+  return Math.floor((attachment.base64Data.length * 3) / 4);
+}
 
 /**
  * Computes submit button styling based on whether submission is disabled or input is empty.
@@ -89,9 +112,9 @@ function renderSubmitButtonContent(disabled: boolean, loadingLabel: string): Rea
 }
 
 /**
- * Reads a browser `File` object into a base64 `ChatAttachment` payload.
+ * Validates file type/size and reads a browser `File` object into a base64 `ChatAttachment` payload.
  */
-function readFileAsAttachment(file: File): Promise<ChatAttachment | null> {
+function readFileAsAttachment(file: File): Promise<ParsedAttachmentResult> {
   return new Promise((resolve) => {
     const lowerName = file.name.toLowerCase();
     const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
@@ -99,15 +122,31 @@ function readFileAsAttachment(file: File): Promise<ChatAttachment | null> {
       file.type === 'image/png' || file.type === 'image/jpeg' || file.type === 'image/webp';
 
     if (!isPdf && !isImage) {
-      resolve(null);
+      resolve({
+        attachment: null,
+        error: 'Only PDF files and PNG/JPEG/WebP screenshots are supported.',
+      });
       return;
     }
 
     let kind: 'pdf' | 'image' = 'image';
     let mimeType = file.type;
+    let maxBytes = MAX_IMAGE_UPLOAD_BYTES;
+    let limitLabel = '10 MB image';
+
     if (isPdf) {
       kind = 'pdf';
       mimeType = 'application/pdf';
+      maxBytes = MAX_PDF_UPLOAD_BYTES;
+      limitLabel = '25 MB PDF';
+    }
+
+    if (file.size > maxBytes) {
+      resolve({
+        attachment: null,
+        error: `"${file.name}" (${formatMegabytes(file.size)}) exceeds the ${limitLabel} upload limit.`,
+      });
+      return;
     }
 
     const reader = new FileReader();
@@ -121,15 +160,27 @@ function readFileAsAttachment(file: File): Promise<ChatAttachment | null> {
       if (commaIndex !== -1) {
         base64Data = result.slice(commaIndex + 1);
       }
+      if (!base64Data) {
+        resolve({
+          attachment: null,
+          error: `"${file.name}" appears to be empty.`,
+        });
+        return;
+      }
       resolve({
-        kind,
-        fileName: file.name || 'pasted-screenshot.png',
-        mimeType,
-        base64Data,
+        attachment: {
+          kind,
+          fileName: file.name || 'pasted-screenshot.png',
+          mimeType,
+          base64Data,
+        },
       });
     };
     reader.onerror = () => {
-      resolve(null);
+      resolve({
+        attachment: null,
+        error: `Failed to read "${file.name}".`,
+      });
     };
     reader.readAsDataURL(file);
   });
@@ -182,12 +233,24 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     const filesArray = Array.from(fileList);
     const nextAttachments: ChatAttachment[] = [];
 
+    let runningBytes = attachments.reduce((sum, item) => {
+      return sum + estimateAttachmentBytes(item);
+    }, 0);
+
     for (const file of filesArray) {
+      if (runningBytes + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+        setUploadError(
+          `Adding "${file.name}" exceeds the 35 MB combined attachment limit per message.`
+        );
+        continue;
+      }
+
       const parsed = await readFileAsAttachment(file);
-      if (parsed) {
-        nextAttachments.push(parsed);
-      } else {
-        setUploadError('Only PDF files and PNG/JPEG/WebP screenshots are supported.');
+      if (parsed.attachment) {
+        runningBytes += file.size;
+        nextAttachments.push(parsed.attachment);
+      } else if (parsed.error) {
+        setUploadError(parsed.error);
       }
     }
 
@@ -283,6 +346,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       onDrop={handleDrop}
       className="chat-input-form"
       style={{
+        flexShrink: 0,
         display: 'flex',
         flexDirection: 'column',
         gap: '8px',
@@ -385,6 +449,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           rows={1}
           style={{
             flex: 1,
+            minWidth: 0,
             resize: 'none',
             padding: '10px 14px',
             fontSize: '0.9rem',

@@ -51,6 +51,7 @@ export const ProviderFailoverBanner: React.FC<ProviderFailoverBannerProps> = ({
     <div
       className="failover-banner-container"
       style={{
+        flexShrink: 0,
         borderBottom: '1px solid #e5e7eb',
         backgroundColor: '#fffdf7',
         padding: '12px 16px',
@@ -111,7 +112,7 @@ export const ProviderFailoverBanner: React.FC<ProviderFailoverBannerProps> = ({
           display: 'flex',
           flexDirection: 'column',
           gap: '6px',
-          maxHeight: '260px',
+          maxHeight: '200px',
           overflowY: 'auto',
         }}
       >

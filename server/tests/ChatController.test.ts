@@ -202,4 +202,55 @@ describe('ChatController Integration Tests', () => {
     expect(response.body.data.models).toHaveLength(1);
     expect(response.body.data.models[0].issueCode).toBe('MISSING_API_KEY');
   });
+
+  it('POST /api/chat/stream should accept payloads over 15 MB without PayloadTooLargeError', async () => {
+    const sixteenMbPadding = 'A'.repeat(16 * 1024 * 1024);
+    const httpRequest = request(serverApp.getApp());
+    const pendingPost = httpRequest.post('/api/chat/stream');
+    const pendingBody = pendingPost.send({
+      messages: [
+        {
+          role: 'user',
+          content: 'Analyze this large PDF',
+          attachments: [
+            {
+              kind: 'pdf',
+              fileName: 'large_job_posting.pdf',
+              mimeType: 'application/pdf',
+              base64Data: sixteenMbPadding,
+            },
+          ],
+        },
+      ],
+    });
+    const response = await pendingBody.expect(200);
+
+    expect(response.text).toContain('event: done');
+  });
+
+  it('POST /api/chat/stream should return a 413 JSON envelope when payload exceeds 50 MB', async () => {
+    const fiftyOneMbPadding = 'A'.repeat(51 * 1024 * 1024);
+    const httpRequest = request(serverApp.getApp());
+    const pendingPost = httpRequest.post('/api/chat/stream');
+    const pendingBody = pendingPost.send({
+      messages: [
+        {
+          role: 'user',
+          content: 'Analyze oversized PDF',
+          attachments: [
+            {
+              kind: 'pdf',
+              fileName: 'huge.pdf',
+              mimeType: 'application/pdf',
+              base64Data: fiftyOneMbPadding,
+            },
+          ],
+        },
+      ],
+    });
+    const response = await pendingBody.expect(413);
+
+    expect(response.body.success).toBe(false);
+    expect(response.body.error).toContain('50 MB');
+  });
 });

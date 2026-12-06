@@ -218,6 +218,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       {tempDirStatus && (
         <div
           style={{
+            flexShrink: 0,
             backgroundColor: '#f0fdf4',
             color: '#166534',
             padding: '6px 14px',
@@ -232,6 +233,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       {/* Messages */}
       <ChatMessageList
         messages={messages}
+        fullHeight={fullHeight}
         onSelectSuggestion={(prompt) => void handleSendMessage(prompt)}
       />
 
