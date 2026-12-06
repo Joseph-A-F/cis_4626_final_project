@@ -17,5 +17,9 @@ After applying on the employer's website, the user would check off the job posti
 - The API should attempt one AI provider then switch to the other if they fail, untill a provider responds
 
 
+---
+
+The folder /spec contains both the, at the moment, developing specifications for the project, and the report. 
+
 
 

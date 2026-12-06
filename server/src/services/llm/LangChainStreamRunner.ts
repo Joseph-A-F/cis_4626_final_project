@@ -13,9 +13,8 @@
  * 4. Emits periodic `waiting` status notices while upstream responses are pending and cleans up timers/listeners.
  */
 
+import { ChatAnthropic } from '@langchain/anthropic';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { Runnable } from '@langchain/core/runnables';
-import { DynamicStructuredTool } from '@langchain/core/tools';
 import {
   AIMessage,
   BaseMessage,
@@ -23,7 +22,8 @@ import {
   HumanMessage,
   SystemMessage,
 } from '@langchain/core/messages';
-import { ChatAnthropic } from '@langchain/anthropic';
+import { Runnable } from '@langchain/core/runnables';
+import { DynamicStructuredTool } from '@langchain/core/tools';
 import { ChatGoogleGenerativeAI } from '@langchain/google-genai';
 import { ChatOllama } from '@langchain/ollama';
 import { ChatOpenAI } from '@langchain/openai';
@@ -237,6 +237,7 @@ export class LangChainStreamRunner {
     let accumulatedText = '';
     const toolMap = new Map<string, AccumulatedToolEntry>();
 
+    
     try {
       while (true) {
         const nextResult = await this.raceWithTimeoutAndAbort(

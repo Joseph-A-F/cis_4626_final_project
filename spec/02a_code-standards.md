@@ -1,3 +1,6 @@
+
+
+
 - The code should prioritize readability over speed of coding. explicit and easy to read code, if a bit wordy, is favorable over single line expressions made to save length. 
 - Classes, Functions and other code blocks should have comments denoting what they're for and how it works in the most general terms 
 - Ternary Operator should be avoided 
@@ -6,4 +9,5 @@
 - Each interface member including variable should have documentation describing them unless it's obvious based on the name alone. 
 
 
-- Testing, even 
+- The Code generally follows OOP principles and is written to prioritize ease of reading over compact code, even if it leads to more verbosity.  
+- 
