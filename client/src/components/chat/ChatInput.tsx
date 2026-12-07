@@ -216,11 +216,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     }
   };
 
-  // Auto-resize textarea height up to 140px as the user types or clears content.
+  // Auto-resize textarea height up to 200px as the user types or clears content.
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
-      const clampedHeight = Math.min(textareaRef.current.scrollHeight, 140);
+      const clampedHeight = Math.min(textareaRef.current.scrollHeight, 200);
       textareaRef.current.style.height = `${clampedHeight}px`;
     }
   }, [text]);

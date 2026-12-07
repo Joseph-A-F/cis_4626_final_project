@@ -8,7 +8,8 @@
  * How it accomplishes this:
  * 1. Renders suggested resume-building prompts when `messages` is empty.
  * 2. Maps each `ChatMessage` to a `ChatMessageItem` inside a scrollable container.
- * 3. Uses a `useRef` anchor and `useEffect` to smoothly scroll to the newest message.
+ * 3. Uses a `useRef` container reference and `useEffect` to keep the chat scrollbox pinned
+ *    to the newest message without scrolling the outer page or resume view.
  */
 
 import React, { useEffect, useRef } from 'react';
@@ -41,11 +42,27 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
   fullHeight = false,
   onSelectSuggestion,
 }) => {
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const previousCountRef = useRef<number>(messages.length);
 
-  // Scroll smoothly to the bottom anchor whenever a new message or token arrives.
+  // Scroll only the internal chat message container (never the outer resume page) when messages update.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = scrollContainerRef.current;
+    const prevCount = previousCountRef.current;
+    previousCountRef.current = messages.length;
+
+    if (!container) {
+      return;
+    }
+
+    const addedMessage = messages.length > prevCount;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    const isNearBottom = distanceFromBottom <= 120;
+
+    if (addedMessage || isNearBottom) {
+      container.scrollTop = container.scrollHeight;
+    }
   }, [messages]);
 
   if (messages.length === 0) {
@@ -133,6 +150,7 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
 
   return (
     <div
+      ref={scrollContainerRef}
       className="chat-messages-scroll"
       style={{
         flex: 1,
@@ -145,7 +163,6 @@ export const ChatMessageList: React.FC<ChatMessageListProps> = ({
       {messages.map((msg) => (
         <ChatMessageItem key={msg.id} message={msg} />
       ))}
-      <div ref={bottomRef} />
     </div>
   );
 };

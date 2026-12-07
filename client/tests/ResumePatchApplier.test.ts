@@ -15,6 +15,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createDefaultMasterResume } from '../src/services/storage/StorageRepository';
 import { ResumePatchApplier } from '../src/services/resume/ResumePatchApplier';
+import {
+  appendGapPromptTemplate,
+  partitionPendingSuggestions,
+} from '../src/components/resume/ResumeDocumentPane';
 import { ResumeDocument, ResumeEditSuggestion } from '../src/types/resume';
 
 describe('ResumePatchApplier Unit Tests', () => {
@@ -119,5 +123,87 @@ describe('ResumePatchApplier Unit Tests', () => {
     const masterBullets = updatedMaster.sections[1].items[0].bullets;
     const synced = masterBullets.find((b) => b.text === userTweakedText);
     expect(synced).toBeDefined();
+  });
+
+  it('should place every pending suggestion including mismatched bullets and unknown sections', () => {
+    const tailored = applier.cloneFromMaster(master, 'Acme — SWE');
+    const expSection = tailored.sections[1];
+    const expItem = expSection.items[0];
+    const expBullet = expItem.bullets[0];
+    const now = new Date().toISOString();
+
+    const suggestions: ResumeEditSuggestion[] = [
+      {
+        id: 'sug-bullet',
+        operation: 'replace_bullet',
+        targetSectionId: expSection.id,
+        targetItemId: expItem.id,
+        targetBulletId: expBullet.id,
+        originalText: expBullet.text,
+        proposedText: 'Updated bullet',
+        rationale: 'Exact bullet match',
+        status: 'pending',
+        createdAt: now,
+      },
+      {
+        id: 'sug-item-missing-bullet',
+        operation: 'replace_bullet',
+        targetSectionId: expSection.id,
+        targetItemId: expItem.id,
+        targetBulletId: 'nonexistent-bullet-id',
+        originalText: '',
+        proposedText: 'Item-level fallback bullet',
+        rationale: 'Bullet ID not found so falls back to item',
+        status: 'pending',
+        createdAt: now,
+      },
+      {
+        id: 'sug-heading-fallback',
+        operation: 'add_bullet',
+        targetSectionId: 'wrong-section-id',
+        targetSectionHeading: expSection.heading,
+        originalText: '',
+        proposedText: 'Section heading fallback',
+        rationale: 'Matched by heading',
+        status: 'pending',
+        createdAt: now,
+      },
+      {
+        id: 'sug-unmatched',
+        operation: 'add_bullet',
+        targetSectionId: 'missing-section-id',
+        originalText: '',
+        proposedText: 'Fallback unmatched card',
+        rationale: 'Should still appear in unmatched bucket',
+        status: 'pending',
+        createdAt: now,
+      },
+    ];
+
+    const partitioned = partitionPendingSuggestions(tailored.sections, suggestions);
+
+    expect(partitioned.byBulletId.get(expBullet.id)).toHaveLength(1);
+    expect(partitioned.byItemId.get(expItem.id)).toHaveLength(1);
+    expect(partitioned.bySectionId.get(expSection.id)).toHaveLength(1);
+    expect(partitioned.unmatched).toHaveLength(1);
+    expect(partitioned.unmatched[0].id).toBe('sug-unmatched');
+  });
+
+  it('should append new gap templates below existing draft text in chat input', () => {
+    const first = appendGapPromptTemplate(
+      '',
+      'For the "Docker" gap in Skills, here is my relevant experience: '
+    );
+    expect(first).toBe('For the "Docker" gap in Skills, here is my relevant experience: ');
+
+    const withAnswer = `${first}Built Docker Compose stacks.`;
+    const second = appendGapPromptTemplate(
+      withAnswer,
+      'For the "CI/CD" gap in Projects, here is my relevant experience: '
+    );
+    expect(second).toBe(
+      'For the "Docker" gap in Skills, here is my relevant experience: Built Docker Compose stacks.\n' +
+        'For the "CI/CD" gap in Projects, here is my relevant experience: '
+    );
   });
 });

@@ -41,6 +41,21 @@ interface SnapshotSection {
   items?: SnapshotItem[];
 }
 
+interface OpenGapTarget {
+  sectionId: string;
+  itemId: string;
+  bulletId: string;
+  gapId?: string;
+  text: string;
+}
+
+interface ParsedBatchGapReply {
+  gap: OpenGapTarget;
+  answer: string;
+}
+
+const GAP_TEMPLATE_LINE_REGEX = /^For the "([^"]+)" gap in [^:]+:\s*(.+)$/i;
+
 /**
  * Handles deterministic local mock streaming, tool-call simulation, and runtime directory cleanup.
  */
@@ -147,7 +162,7 @@ export class MockLlmRunner {
       return [];
     }
 
-    const openGapTarget = this.findFirstOpenGap(sections);
+    const openGaps = this.findAllOpenGaps(sections);
     const hasAttachments = Boolean(
       lastUserMessage &&
         lastUserMessage.attachments &&
@@ -161,23 +176,24 @@ export class MockLlmRunner {
       lower.includes('tailor') ||
       lower.includes('extracted job posting pdf');
 
-    // If an open [GAP] already exists and the user is answering in chat, propose filling that gap.
-    if (openGapTarget && !isInitialJobAnalysis && query.trim().length > 8) {
-      return [
-        {
+    // If open [GAP] slots exist and the user is answering one or more gaps in chat, propose edits in batch.
+    if (openGaps.length > 0 && !isInitialJobAnalysis && query.trim().length > 8) {
+      const matchedReplies = this.parseBatchGapAnswers(query, openGaps);
+      return matchedReplies.map(({ gap, answer }) => {
+        return {
           name: 'propose_resume_edit',
           args: {
             operation: 'fill_gap',
-            targetSectionId: openGapTarget.sectionId,
-            targetItemId: openGapTarget.itemId,
-            targetBulletId: openGapTarget.bulletId,
-            targetGapId: openGapTarget.gapId,
-            originalText: openGapTarget.text,
-            proposedText: this.composeGapFillBullet(query),
+            targetSectionId: gap.sectionId,
+            targetItemId: gap.itemId,
+            targetBulletId: gap.bulletId,
+            targetGapId: gap.gapId,
+            originalText: gap.text,
+            proposedText: this.composeGapFillBullet(answer),
             rationale: 'Incorporates your confirmed experience to resolve the open resume gap.',
           },
-        },
-      ];
+        };
+      });
     }
 
     if (isInitialJobAnalysis) {
@@ -185,6 +201,7 @@ export class MockLlmRunner {
       const firstItem = expSection.items?.[0];
       const firstBullet = firstItem?.bullets?.[0];
       const skillsSection = this.findSectionByCategory(sections, 'skills') || expSection;
+      const projectsSection = this.findSectionByCategory(sections, 'projects') || expSection;
 
       const invocations: ParsedToolInvocation[] = [
         {
@@ -201,9 +218,19 @@ export class MockLlmRunner {
           args: {
             sectionId: skillsSection.id || 'sec-skills',
             itemId: skillsSection.items?.[0]?.id,
-            requiredSkill: 'Docker / CI/CD',
+            requiredSkill: 'Docker / Containerization',
             promptQuestion:
-              'Have you configured Docker containers or automated CI/CD workflows in a course or project?',
+              'Have you configured Docker containers or Docker Compose in a course or project?',
+          },
+        },
+        {
+          name: 'insert_gap_placeholder',
+          args: {
+            sectionId: projectsSection.id || 'sec-experience',
+            itemId: projectsSection.items?.[0]?.id,
+            requiredSkill: 'CI/CD Pipelines',
+            promptQuestion:
+              'Have you built automated CI/CD workflows (e.g., GitHub Actions) for testing or deployment?',
           },
         },
       ];
@@ -240,20 +267,22 @@ export class MockLlmRunner {
   ): string {
     if (resumeContext && invocations.length > 0) {
       const hasGapReport = invocations.some((inv) => inv.name === 'emit_gap_summary');
+      const editCount = invocations.filter((inv) => inv.name === 'propose_resume_edit').length;
       if (hasGapReport) {
         return (
           '[Local Mock Fallback] I transcribed the job posting and compared it against your Master Resume.\n\n' +
           'Missing Skills Identified:\n' +
           '• Docker / Containerization\n' +
           '• CI/CD Pipelines\n\n' +
-          'I inserted a [GAP] slot and proposed a tailored wording diff on your left-hand resume pane. ' +
-          'Review and confirm the edit on the left, and reply here: Have you used Docker or CI/CD in any class or personal project?'
+          'I inserted [GAP] slots and proposed a tailored wording diff on your left-hand resume pane. ' +
+          'Click "Answer in Chat →" on each gap you want to address to append them into one reply!'
         );
       }
 
       return (
-        '[Local Mock Fallback] Thanks for sharing that context! I have proposed a resume edit on the left pane ' +
-        'to fill the open gap slot. Review the diff card on the left and click Accept (or Edit & Accept) to commit it.'
+        `[Local Mock Fallback] Thanks for sharing that context! I have proposed ${editCount} resume ` +
+        'edit(s) on the left pane to fill your answered gap slot(s). Review each diff card on the left and ' +
+        'click Accept (or Accept All to Tailored Resume) to commit them.'
       );
     }
 
@@ -302,15 +331,11 @@ export class MockLlmRunner {
   }
 
   /**
-   * Locates the first unfilled `[GAP]` bullet inside the tailored resume snapshot.
+   * Locates all unfilled `[GAP]` bullets across the tailored resume snapshot.
    */
-  private findFirstOpenGap(sections: SnapshotSection[]): {
-    sectionId: string;
-    itemId: string;
-    bulletId: string;
-    gapId?: string;
-    text: string;
-  } | null {
+  private findAllOpenGaps(sections: SnapshotSection[]): OpenGapTarget[] {
+    const results: OpenGapTarget[] = [];
+
     for (const section of sections) {
       if (!section.id || !Array.isArray(section.items)) {
         continue;
@@ -321,18 +346,59 @@ export class MockLlmRunner {
         }
         for (const bullet of item.bullets) {
           if (bullet.id && bullet.isGapPlaceholder) {
-            return {
+            results.push({
               sectionId: section.id,
               itemId: item.id,
               bulletId: bullet.id,
               gapId: bullet.gapId,
               text: bullet.text || '',
-            };
+            });
           }
         }
       }
     }
-    return null;
+
+    return results;
+  }
+
+  /**
+   * Matches single or multi-line template gap answers (`For the "<skill>" gap in ...: <answer>`)
+   * against open `[GAP]` slots so all answered gaps resolve in one turn.
+   */
+  private parseBatchGapAnswers(
+    query: string,
+    openGaps: OpenGapTarget[]
+  ): ParsedBatchGapReply[] {
+    const rawLines = query.split('\n');
+    const lines = rawLines
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    const matched: ParsedBatchGapReply[] = [];
+    const seenBulletIds = new Set<string>();
+
+    for (const line of lines) {
+      const templateMatch = GAP_TEMPLATE_LINE_REGEX.exec(line);
+      if (!templateMatch) {
+        continue;
+      }
+      const skillQuery = templateMatch[1].trim();
+      const lowerSkill = skillQuery.toLowerCase();
+      const answer = templateMatch[2].trim();
+      const matchingGap = openGaps.find((gap) => {
+        const lowerText = gap.text.toLowerCase();
+        return !seenBulletIds.has(gap.bulletId) && lowerText.includes(lowerSkill);
+      });
+      if (matchingGap && answer) {
+        seenBulletIds.add(matchingGap.bulletId);
+        matched.push({ gap: matchingGap, answer });
+      }
+    }
+
+    if (matched.length > 0) {
+      return matched;
+    }
+
+    return [{ gap: openGaps[0], answer: query }];
   }
 
   /**

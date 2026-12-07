@@ -13,7 +13,7 @@
  * 3. Dispatches `suggestion` and `gap_report` events to workspace callbacks and persists conversation turns.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChatService, OutboundChatMessage } from '../services/ChatService';
 import { getProviderTheme } from '../theme/providerThemes';
 import {
@@ -151,6 +151,26 @@ export function useChatStream(
   const [modelsLoading, setModelsLoading] = useState<boolean>(true);
   const [modelsError, setModelsError] = useState<string | null>(null);
 
+  const onMessagesChangeRef = useRef(onMessagesChange);
+  const onSuggestionReceivedRef = useRef(onSuggestionReceived);
+  const onGapReportReceivedRef = useRef(onGapReportReceived);
+  const shouldPersistMessagesRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    onMessagesChangeRef.current = onMessagesChange;
+    onSuggestionReceivedRef.current = onSuggestionReceived;
+    onGapReportReceivedRef.current = onGapReportReceived;
+  }, [onMessagesChange, onSuggestionReceived, onGapReportReceived]);
+
+  useEffect(() => {
+    if (!isStreaming && shouldPersistMessagesRef.current) {
+      shouldPersistMessagesRef.current = false;
+      if (onMessagesChangeRef.current) {
+        onMessagesChangeRef.current(messages);
+      }
+    }
+  }, [messages, isStreaming]);
+
   // Fetch model diagnostics on initial mount while guarding against unmounted state updates.
   useEffect(() => {
     let isCancelled = false;
@@ -274,10 +294,8 @@ export function useChatStream(
     let suggestionsInTurn = 0;
     let gapsInTurn = 0;
 
-    const persistIfIdle = (nextList: ChatMessage[]) => {
-      if (onMessagesChange) {
-        onMessagesChange(nextList);
-      }
+    const markShouldPersist = () => {
+      shouldPersistMessagesRef.current = true;
     };
 
     let streamOptions: { resumeContext: ResumeContextPayload } | undefined;
@@ -344,8 +362,8 @@ export function useChatStream(
           },
           onGapReport: (report) => {
             gapsInTurn += report.gaps.length;
-            if (onGapReportReceived) {
-              onGapReportReceived(report);
+            if (onGapReportReceivedRef.current) {
+              onGapReportReceivedRef.current(report);
             }
             setMessages((prev) => {
               return updateMessageById(prev, assistantPlaceholderId, (msg) => {
@@ -355,8 +373,8 @@ export function useChatStream(
           },
           onSuggestion: (suggestion) => {
             suggestionsInTurn += 1;
-            if (onSuggestionReceived) {
-              onSuggestionReceived(suggestion);
+            if (onSuggestionReceivedRef.current) {
+              onSuggestionReceivedRef.current(suggestion);
             }
             setMessages((prev) => {
               return updateMessageById(prev, assistantPlaceholderId, (msg) => {
@@ -366,8 +384,9 @@ export function useChatStream(
           },
           onDone: () => {
             streamClosedCleanly = true;
+            markShouldPersist();
             setMessages((prev) => {
-              const next = updateMessageById(prev, assistantPlaceholderId, (msg) => {
+              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
                 let finalBody = msg.content;
                 if (!finalBody && (suggestionsInTurn > 0 || gapsInTurn > 0)) {
                   finalBody = 'I have updated your Resume Review pane with suggested edits and gaps to confirm.';
@@ -379,8 +398,6 @@ export function useChatStream(
                   statusMessage: undefined,
                 };
               });
-              persistIfIdle(next);
-              return next;
             });
             setIsStreaming(false);
           },
@@ -391,8 +408,9 @@ export function useChatStream(
             if (accumulatedContent) {
               fallbackText = accumulatedContent;
             }
+            markShouldPersist();
             setMessages((prev) => {
-              const next = updateMessageById(prev, assistantPlaceholderId, (msg) => {
+              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
                 return {
                   ...msg,
                   content: fallbackText,
@@ -400,8 +418,6 @@ export function useChatStream(
                   statusMessage: undefined,
                 };
               });
-              persistIfIdle(next);
-              return next;
             });
             setIsStreaming(false);
           },
@@ -418,8 +434,9 @@ export function useChatStream(
         displayError = `⚠️ Error: ${errorMsg}`;
       }
 
+      markShouldPersist();
       setMessages((prev) => {
-        const next = updateMessageById(prev, assistantPlaceholderId, (msg) => {
+        return updateMessageById(prev, assistantPlaceholderId, (msg) => {
           return {
             ...msg,
             content: displayError,
@@ -427,8 +444,6 @@ export function useChatStream(
             statusMessage: undefined,
           };
         });
-        persistIfIdle(next);
-        return next;
       });
       setIsStreaming(false);
     } finally {
@@ -439,8 +454,9 @@ export function useChatStream(
         if (accumulatedContent) {
           finalContent = accumulatedContent;
         }
+        markShouldPersist();
         setMessages((prev) => {
-          const next = updateMessageById(prev, assistantPlaceholderId, (msg) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
             return {
               ...msg,
               content: finalContent,
@@ -448,8 +464,6 @@ export function useChatStream(
               statusMessage: undefined,
             };
           });
-          persistIfIdle(next);
-          return next;
         });
         setIsStreaming(false);
       }
@@ -491,8 +505,8 @@ export function useChatStream(
     setFailoverNotices([]);
     setStreamError(null);
     setTempDirStatus(null);
-    if (onMessagesChange) {
-      onMessagesChange([]);
+    if (onMessagesChangeRef.current) {
+      onMessagesChangeRef.current([]);
     }
   };
 

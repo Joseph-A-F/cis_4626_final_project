@@ -8,6 +8,9 @@
 - Each module should have a header that explains what is in the file, it's purpose and how it achieves it's purpose.
 - Each interface member including variable should have documentation describing them unless it's obvious based on the name alone. 
 
+- Long functions should have comments that make it easier to see what part of process the code is at.
+-  But Long functions are somewhat discouraged unless breaking them up would lead to more disorgnaization. 
+
 
 - The Code generally follows OOP principles and is written to prioritize ease of reading over compact code, even if it leads to more verbosity.  
 - 

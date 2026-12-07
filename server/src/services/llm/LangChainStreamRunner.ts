@@ -236,6 +236,7 @@ export class LangChainStreamRunner {
     const iterator = stream[Symbol.asyncIterator]();
     let accumulatedText = '';
     const toolMap = new Map<string, AccumulatedToolEntry>();
+    const idToKey = new Map<string, string>();
 
     
     try {
@@ -257,7 +258,7 @@ export class LangChainStreamRunner {
         }
 
         progress.lastActivityAt = Date.now();
-        this.collectToolChunks(nextResult.value, toolMap);
+        this.collectToolChunks(nextResult.value, toolMap, idToKey);
         const text = this.extractChunkText(nextResult.value);
         if (text) {
           progress.hasReceivedText = true;
@@ -474,7 +475,8 @@ export class LangChainStreamRunner {
    */
   private collectToolChunks(
     chunk: unknown,
-    toolMap: Map<string, AccumulatedToolEntry>
+    toolMap: Map<string, AccumulatedToolEntry>,
+    idToKey: Map<string, string>
   ): void {
     if (!chunk || typeof chunk !== 'object') {
       return;
@@ -501,7 +503,10 @@ export class LangChainStreamRunner {
         if (tc.index !== undefined) {
           key = `idx-${tc.index}`;
         } else if (tc.id) {
-          key = tc.id;
+          key = idToKey.get(tc.id) || tc.id;
+        }
+        if (tc.id) {
+          idToKey.set(tc.id, key);
         }
 
         const existing = toolMap.get(key) || { name: '', rawArgs: '' };
@@ -521,10 +526,36 @@ export class LangChainStreamRunner {
         if (!tc.name) {
           continue;
         }
-        const key = tc.id || `complete-${i}-${tc.name}`;
+
+        const hasNonEmptyArgs =
+          Boolean(tc.args) &&
+          typeof tc.args === 'object' &&
+          Object.keys(tc.args).length > 0;
+
+        let key = `complete-${i}-${tc.name}`;
+        if (tc.id) {
+          const mappedKey = idToKey.get(tc.id);
+          if (mappedKey) {
+            key = mappedKey;
+          } else {
+            key = tc.id;
+          }
+        }
+
+        if (!toolMap.has(key)) {
+          const indexFallbackKey = `idx-${i}`;
+          const indexEntry = toolMap.get(indexFallbackKey);
+          if (indexEntry && indexEntry.name === tc.name) {
+            key = indexFallbackKey;
+            if (tc.id) {
+              idToKey.set(tc.id, key);
+            }
+          }
+        }
+
         const existing = toolMap.get(key) || { name: tc.name, rawArgs: '' };
         existing.name = tc.name;
-        if (tc.args && typeof tc.args === 'object') {
+        if (hasNonEmptyArgs && tc.args) {
           existing.parsedArgs = tc.args;
         }
         toolMap.set(key, existing);
@@ -545,7 +576,7 @@ export class LangChainStreamRunner {
         continue;
       }
 
-      if (entry.parsedArgs) {
+      if (entry.parsedArgs && Object.keys(entry.parsedArgs).length > 0) {
         results.push({
           name: entry.name,
           args: entry.parsedArgs,

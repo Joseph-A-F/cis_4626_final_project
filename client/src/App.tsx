@@ -14,7 +14,7 @@
  * 3. Routes between `ResumeReviewWorkspace`, `MasterResumeView`, and `ApplicationTrackerTable`.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HealthService, HealthStatus } from './services/HealthService';
 import {
   JobApplicationStore,
@@ -171,12 +171,43 @@ export function App() {
   };
 
   /**
-   * Updates an existing `JobApplicationRecord` in `localStorage` and local state.
+   * Updates an existing `JobApplicationRecord` in `localStorage` and local state using either a
+   * replacement record or a functional updater so rapid SSE callbacks never overwrite each other.
    */
-  const handleUpdateApplication = (nextRecord: JobApplicationRecord) => {
-    jobStore.upsert(nextRecord);
-    setApplications(jobStore.getAll());
-  };
+  const handleUpdateApplication = useCallback(
+    (
+      targetId: string,
+      nextOrUpdater:
+        | JobApplicationRecord
+        | ((current: JobApplicationRecord) => JobApplicationRecord)
+    ) => {
+      setApplications((prev) => {
+        const current = prev.find((item) => item.id === targetId);
+        let nextRecord: JobApplicationRecord;
+        if (typeof nextOrUpdater === 'function') {
+          if (!current) {
+            return prev;
+          }
+          nextRecord = nextOrUpdater(current);
+        } else {
+          nextRecord = nextOrUpdater;
+        }
+
+        const saved = jobStore.upsert(nextRecord);
+        const existsInState = prev.some((item) => item.id === saved.id);
+        if (!existsInState) {
+          return [saved, ...prev];
+        }
+        return prev.map((item) => {
+          if (item.id === saved.id) {
+            return saved;
+          }
+          return item;
+        });
+      });
+    },
+    [jobStore]
+  );
 
   /**
    * Marks a job application as `'applied'` and navigates to the tracker table.
@@ -364,7 +395,9 @@ export function App() {
           allApplications={applications}
           onSelectApplication={(id) => setActiveApplicationId(id)}
           onCreateNewApplication={handleCreateNewApplication}
-          onUpdateApplication={handleUpdateApplication}
+          onUpdateApplication={(nextOrUpdater) => {
+            handleUpdateApplication(activeApplication.id, nextOrUpdater);
+          }}
           onUpdateMasterResume={handleUpdateMasterResume}
           onMarkAsApplied={handleMarkAsApplied}
         />

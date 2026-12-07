@@ -523,4 +523,161 @@ describe('LlmService Unit Tests', () => {
       fs.rmSync(testTempDir, { recursive: true, force: true });
     }
   });
+
+  it('should ignore intermediate empty tool_calls args and merge streamed tool_call_chunks by id', async () => {
+    const testTempDir = path.resolve(process.cwd(), 'temp/test_tool_merge_' + Date.now());
+    const config = {
+      geminiApiKey: 'test-gemini-key',
+      mockTempDir: testTempDir,
+    } as ConfigService;
+
+    const mergedToolModel = createFakeChatModel([
+      {
+        content: '',
+        tool_call_chunks: [
+          {
+            index: 0,
+            id: 'call_abc',
+            name: 'propose_resume_edit',
+            args: '{"operation":"add_bullet","targetSectionId":"sec-exp",',
+          },
+        ],
+        tool_calls: [
+          {
+            id: 'call_abc',
+            name: 'propose_resume_edit',
+            args: {},
+          },
+        ],
+      },
+      {
+        content: '',
+        tool_call_chunks: [
+          {
+            index: 0,
+            args: '"proposedText":"Automated Kubernetes deployments.","rationale":"Matches cloud skill"}',
+          },
+        ],
+      },
+    ]);
+
+    const service = new LlmService(config, {
+      modelIds: ['gemini:gemini-2.5-flash'],
+      modelFactory: () => mergedToolModel,
+      mockDelayMs: 0,
+    });
+
+    const suggestions: string[] = [];
+    await service.executeStream(
+      [{ role: 'user', content: 'Update my resume' }],
+      {
+        onSuggestion: (s) => suggestions.push(s.proposedText),
+      },
+      undefined,
+      {
+        resumeContext: {
+          masterResume: { sections: [] },
+          tailoredResume: { sections: [] },
+        },
+      }
+    );
+
+    expect(suggestions).toEqual(['Automated Kubernetes deployments.']);
+
+    if (fs.existsSync(testTempDir)) {
+      fs.rmSync(testTempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('should resolve multiple template gap answers in one batch turn in local mock fallback', async () => {
+    const testTempDir = path.resolve(process.cwd(), 'temp/test_batch_gaps_' + Date.now());
+    const service = new LlmService(
+      { mockTempDir: testTempDir } as ConfigService,
+      {
+        modelIds: ['mock:mock-resume-agent-v1'],
+        mockDelayMs: 0,
+      }
+    );
+
+    const emittedSuggestions: Array<{ targetGapId?: string; proposedText: string }> = [];
+    await service.executeStream(
+      [
+        {
+          role: 'user',
+          content:
+            'For the "Docker" gap in Skills, here is my relevant experience: Built containers with Docker Compose.\n' +
+            'For the "CI/CD" gap in Projects, here is my relevant experience: Configured GitHub Actions pipelines.',
+        },
+      ],
+      {
+        onSuggestion: (s) => {
+          emittedSuggestions.push({
+            targetGapId: s.targetGapId,
+            proposedText: s.proposedText,
+          });
+        },
+      },
+      undefined,
+      {
+        resumeContext: {
+          masterResume: { sections: [] },
+          tailoredResume: {
+            sections: [
+              {
+                id: 'sec-skills',
+                heading: 'Skills',
+                category: 'skills',
+                visible: true,
+                items: [
+                  {
+                    id: 'item-skills',
+                    title: 'Tools',
+                    bullets: [
+                      {
+                        id: 'bul-gap-1',
+                        text: '[GAP: Docker] Have you used Docker?',
+                        isGapPlaceholder: true,
+                        gapId: 'gap-docker',
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                id: 'sec-proj',
+                heading: 'Projects',
+                category: 'projects',
+                visible: true,
+                items: [
+                  {
+                    id: 'item-proj',
+                    title: 'Planner',
+                    bullets: [
+                      {
+                        id: 'bul-gap-2',
+                        text: '[GAP: CI/CD] Have you used CI/CD?',
+                        isGapPlaceholder: true,
+                        gapId: 'gap-cicd',
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      }
+    );
+
+    expect(emittedSuggestions).toHaveLength(2);
+    expect(emittedSuggestions[0].targetGapId).toBe('gap-docker');
+    expect(emittedSuggestions[0].proposedText).toContain('Docker Compose');
+    expect(emittedSuggestions[1].targetGapId).toBe('gap-cicd');
+    expect(emittedSuggestions[1].proposedText).toContain('GitHub Actions');
+
+    service.cleanupMockRuntime();
+    if (fs.existsSync(testTempDir)) {
+      fs.rmSync(testTempDir, { recursive: true, force: true });
+    }
+  });
 });

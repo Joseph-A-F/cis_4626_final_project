@@ -27,8 +27,12 @@ import {
 import { ResumePatchApplier } from '../../services/resume/ResumePatchApplier';
 import { ResumeImportResponse } from '../../services/resume/ResumeImportService';
 import { ChatWindow } from '../chat/ChatWindow';
-import { ResumeDocumentPane } from './ResumeDocumentPane';
+import { ResumeDocumentPane, appendGapPromptTemplate } from './ResumeDocumentPane';
 import { ResumeImportButton } from './ResumeImportButton';
+
+export type JobApplicationUpdater =
+  | JobApplicationRecord
+  | ((current: JobApplicationRecord) => JobApplicationRecord);
 
 /**
  * Props for `ResumeReviewWorkspace`.
@@ -44,8 +48,8 @@ export interface ResumeReviewWorkspaceProps {
   onSelectApplication: (applicationId: string) => void;
   /** Creates a brand-new job application cloned from the Master Resume. */
   onCreateNewApplication: () => void;
-  /** Persists updates to the active `JobApplicationRecord`. */
-  onUpdateApplication: (nextRecord: JobApplicationRecord) => void;
+  /** Persists updates to the active `JobApplicationRecord` (supports functional updaters). */
+  onUpdateApplication: (nextOrUpdater: JobApplicationUpdater) => void;
   /** Persists updates to the Master Resume when the user enables "Also save to Master Resume". */
   onUpdateMasterResume: (nextMaster: ResumeDocument) => void;
   /** Marks the active job application as `'applied'` and navigates or notifies. */
@@ -103,9 +107,11 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
    * Persists direct manual edits or section config changes on the tailored resume.
    */
   const handleDocumentChange = (nextDoc: ResumeDocument) => {
-    onUpdateApplication({
-      ...application,
-      tailoredResume: nextDoc,
+    onUpdateApplication((current) => {
+      return {
+        ...current,
+        tailoredResume: nextDoc,
+      };
     });
   };
 
@@ -113,38 +119,40 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
    * Incorporates incoming SSE `gap_report` metadata and inserts `[GAP]` slots into the tailored resume.
    */
   const handleGapReportReceived = (report: GapReportSummary) => {
-    let nextDoc = application.tailoredResume;
-    for (const gap of report.gaps) {
-      nextDoc = patchApplier.insertGapPlaceholder(nextDoc, gap);
-    }
+    onUpdateApplication((current) => {
+      let nextDoc = current.tailoredResume;
+      for (const gap of report.gaps) {
+        nextDoc = patchApplier.insertGapPlaceholder(nextDoc, gap);
+      }
 
-    let nextCompany = application.company;
-    if (report.company && application.company === 'Target Company') {
-      nextCompany = report.company;
-    }
+      let nextCompany = current.company;
+      if (report.company && current.company === 'Target Company') {
+        nextCompany = report.company;
+      }
 
-    let nextRole = application.roleTitle;
-    if (report.roleTitle && application.roleTitle === 'New Job Application') {
-      nextRole = report.roleTitle;
-    }
+      let nextRole = current.roleTitle;
+      if (report.roleTitle && current.roleTitle === 'New Job Application') {
+        nextRole = report.roleTitle;
+      }
 
-    let nextJobText = application.jobDescriptionText;
-    if (report.transcribedJobText && report.transcribedJobText.trim()) {
-      nextJobText = report.transcribedJobText;
-    }
+      let nextJobText = current.jobDescriptionText;
+      if (report.transcribedJobText && report.transcribedJobText.trim()) {
+        nextJobText = report.transcribedJobText;
+      }
 
-    let nextMissing = application.missingSkillsSummary;
-    if (report.missingSkills.length > 0) {
-      nextMissing = report.missingSkills;
-    }
+      let nextMissing = current.missingSkillsSummary;
+      if (report.missingSkills.length > 0) {
+        nextMissing = report.missingSkills;
+      }
 
-    onUpdateApplication({
-      ...application,
-      company: nextCompany,
-      roleTitle: nextRole,
-      jobDescriptionText: nextJobText,
-      missingSkillsSummary: nextMissing,
-      tailoredResume: nextDoc,
+      return {
+        ...current,
+        company: nextCompany,
+        roleTitle: nextRole,
+        jobDescriptionText: nextJobText,
+        missingSkillsSummary: nextMissing,
+        tailoredResume: nextDoc,
+      };
     });
   };
 
@@ -152,14 +160,16 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
    * Queues an incoming SSE `suggestion` for explicit user confirmation on the left pane.
    */
   const handleSuggestionReceived = (suggestion: ResumeEditSuggestion) => {
-    const alreadyQueued = application.pendingSuggestions.some((s) => s.id === suggestion.id);
-    if (alreadyQueued) {
-      return;
-    }
+    onUpdateApplication((current) => {
+      const alreadyQueued = current.pendingSuggestions.some((s) => s.id === suggestion.id);
+      if (alreadyQueued) {
+        return current;
+      }
 
-    onUpdateApplication({
-      ...application,
-      pendingSuggestions: [...application.pendingSuggestions, suggestion],
+      return {
+        ...current,
+        pendingSuggestions: [...current.pendingSuggestions, suggestion],
+      };
     });
   };
 
@@ -171,32 +181,36 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
     saveToMaster: boolean,
     overrideText?: string
   ) => {
-    const updatedTailored = patchApplier.applySuggestion(
-      application.tailoredResume,
-      suggestion,
-      overrideText
-    );
+    const snapshotTailored = application.tailoredResume;
 
-    const updatedSuggestions = application.pendingSuggestions.map((s) => {
-      if (s.id === suggestion.id) {
-        return {
-          ...s,
-          status: 'accepted' as const,
-        };
-      }
-      return s;
-    });
+    onUpdateApplication((current) => {
+      const updatedTailored = patchApplier.applySuggestion(
+        current.tailoredResume,
+        suggestion,
+        overrideText
+      );
 
-    onUpdateApplication({
-      ...application,
-      tailoredResume: updatedTailored,
-      pendingSuggestions: updatedSuggestions,
+      const updatedSuggestions = current.pendingSuggestions.map((s) => {
+        if (s.id === suggestion.id) {
+          return {
+            ...s,
+            status: 'accepted' as const,
+          };
+        }
+        return s;
+      });
+
+      return {
+        ...current,
+        tailoredResume: updatedTailored,
+        pendingSuggestions: updatedSuggestions,
+      };
     });
 
     if (saveToMaster) {
       const updatedMaster = patchApplier.syncSuggestionToMaster(
         masterResume,
-        application.tailoredResume,
+        snapshotTailored,
         suggestion,
         overrideText
       );
@@ -211,19 +225,21 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
    * Marks a pending AI suggestion as rejected without altering the resume.
    */
   const handleRejectSuggestion = (suggestionId: string) => {
-    const updatedSuggestions = application.pendingSuggestions.map((s) => {
-      if (s.id === suggestionId) {
-        return {
-          ...s,
-          status: 'rejected' as const,
-        };
-      }
-      return s;
-    });
+    onUpdateApplication((current) => {
+      const updatedSuggestions = current.pendingSuggestions.map((s) => {
+        if (s.id === suggestionId) {
+          return {
+            ...s,
+            status: 'rejected' as const,
+          };
+        }
+        return s;
+      });
 
-    onUpdateApplication({
-      ...application,
-      pendingSuggestions: updatedSuggestions,
+      return {
+        ...current,
+        pendingSuggestions: updatedSuggestions,
+      };
     });
   };
 
@@ -231,37 +247,46 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
    * Accepts all currently pending AI suggestions onto the tailored resume.
    */
   const handleAcceptAllSuggestions = () => {
-    let nextDoc = application.tailoredResume;
-    const pending = application.pendingSuggestions.filter((s) => s.status === 'pending');
-    for (const sug of pending) {
-      nextDoc = patchApplier.applySuggestion(nextDoc, sug);
-    }
+    const pendingCountSnapshot = application.pendingSuggestions.filter(
+      (s) => s.status === 'pending'
+    ).length;
 
-    const updatedSuggestions = application.pendingSuggestions.map((s) => {
-      if (s.status === 'pending') {
-        return {
-          ...s,
-          status: 'accepted' as const,
-        };
+    onUpdateApplication((current) => {
+      let nextDoc = current.tailoredResume;
+      const pending = current.pendingSuggestions.filter((s) => s.status === 'pending');
+      for (const sug of pending) {
+        nextDoc = patchApplier.applySuggestion(nextDoc, sug);
       }
-      return s;
+
+      const updatedSuggestions = current.pendingSuggestions.map((s) => {
+        if (s.status === 'pending') {
+          return {
+            ...s,
+            status: 'accepted' as const,
+          };
+        }
+        return s;
+      });
+
+      return {
+        ...current,
+        tailoredResume: nextDoc,
+        pendingSuggestions: updatedSuggestions,
+      };
     });
 
-    onUpdateApplication({
-      ...application,
-      tailoredResume: nextDoc,
-      pendingSuggestions: updatedSuggestions,
-    });
-    showToast(`Accepted ${pending.length} suggested edit(s) into tailored resume.`);
+    showToast(`Accepted ${pendingCountSnapshot} suggested edit(s) into tailored resume.`);
   };
 
   /**
    * Syncs persisted chat history turns onto `JobApplicationRecord`.
    */
   const handleMessagesChange = (messages: ChatMessage[]) => {
-    onUpdateApplication({
-      ...application,
-      chatHistory: messages,
+    onUpdateApplication((current) => {
+      return {
+        ...current,
+        chatHistory: messages,
+      };
     });
   };
 
@@ -278,9 +303,15 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
       title: `${application.company} — ${application.roleTitle}`,
     };
     setLastImportedDoc(appliedDoc);
-    onUpdateApplication({
-      ...application,
-      tailoredResume: appliedDoc,
+    onUpdateApplication((current) => {
+      return {
+        ...current,
+        tailoredResume: {
+          ...result.resume,
+          id: current.tailoredResume.id,
+          title: `${current.company} — ${current.roleTitle}`,
+        },
+      };
     });
     showToast(
       `Applied uploaded resume PDF (${result.resume.sections.length} sections via ${result.parserLabel}).`
@@ -310,9 +341,12 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
     if (!previousTailoredDoc) {
       return;
     }
-    onUpdateApplication({
-      ...application,
-      tailoredResume: previousTailoredDoc,
+    const restoreDoc = previousTailoredDoc;
+    onUpdateApplication((current) => {
+      return {
+        ...current,
+        tailoredResume: restoreDoc,
+      };
     });
     setPreviousTailoredDoc(null);
     setLastImportedDoc(null);
@@ -385,7 +419,12 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
           <input
             type="text"
             value={application.company}
-            onChange={(e) => onUpdateApplication({ ...application, company: e.target.value })}
+            onChange={(e) => {
+              const nextCompany = e.target.value;
+              onUpdateApplication((current) => {
+                return { ...current, company: nextCompany };
+              });
+            }}
             aria-label="Target Company"
             placeholder="Company"
             style={{
@@ -400,7 +439,12 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
           <input
             type="text"
             value={application.roleTitle}
-            onChange={(e) => onUpdateApplication({ ...application, roleTitle: e.target.value })}
+            onChange={(e) => {
+              const nextRole = e.target.value;
+              onUpdateApplication((current) => {
+                return { ...current, roleTitle: nextRole };
+              });
+            }}
             aria-label="Target Role Title"
             placeholder="Role Title"
             style={{
@@ -579,7 +623,9 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
             onAcceptSuggestion={handleAcceptSuggestion}
             onRejectSuggestion={handleRejectSuggestion}
             onAcceptAllSuggestions={handleAcceptAllSuggestions}
-            onAskAiForGap={(promptText) => setDraftPrompt(promptText)}
+            onAskAiForGap={(promptText) => {
+              setDraftPrompt((prev) => appendGapPromptTemplate(prev, promptText));
+            }}
           />
         </div>
 

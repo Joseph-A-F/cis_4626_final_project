@@ -70,6 +70,129 @@ const smallControlButtonStyle: React.CSSProperties = {
 };
 
 /**
+ * Partitioned placement buckets ensuring every pending suggestion renders in exactly one location.
+ */
+export interface PartitionedSuggestions {
+  byBulletId: Map<string, ResumeEditSuggestion[]>;
+  byItemId: Map<string, ResumeEditSuggestion[]>;
+  bySectionId: Map<string, ResumeEditSuggestion[]>;
+  addSections: ResumeEditSuggestion[];
+  unmatched: ResumeEditSuggestion[];
+}
+
+/**
+ * Appends a gap answer template onto a new line below any existing chat draft text.
+ */
+export function appendGapPromptTemplate(existingDraft: string, nextTemplate: string): string {
+  const trimmedExisting = existingDraft.replace(/\s+$/g, '');
+  if (!trimmedExisting) {
+    return nextTemplate;
+  }
+  return `${trimmedExisting}\n${nextTemplate}`;
+}
+
+function appendToBucket(
+  map: Map<string, ResumeEditSuggestion[]>,
+  key: string,
+  suggestion: ResumeEditSuggestion
+): void {
+  const existing = map.get(key);
+  if (existing) {
+    existing.push(suggestion);
+  } else {
+    map.set(key, [suggestion]);
+  }
+}
+
+function findMatchingVisibleBulletId(
+  visibleSections: ResumeSection[],
+  suggestion: ResumeEditSuggestion
+): string | null {
+  for (const section of visibleSections) {
+    for (const item of section.items) {
+      for (const bullet of item.bullets) {
+        if (suggestion.targetBulletId && bullet.id === suggestion.targetBulletId) {
+          return bullet.id;
+        }
+        if (suggestion.targetGapId && bullet.gapId === suggestion.targetGapId) {
+          return bullet.id;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function resolveMatchingVisibleSection(
+  visibleSections: ResumeSection[],
+  suggestion: ResumeEditSuggestion
+): ResumeSection | undefined {
+  const byId = visibleSections.find((sec) => sec.id === suggestion.targetSectionId);
+  if (byId) {
+    return byId;
+  }
+  if (suggestion.targetSectionHeading) {
+    const lower = suggestion.targetSectionHeading.toLowerCase();
+    const byHeading = visibleSections.find((sec) => sec.heading.toLowerCase() === lower);
+    if (byHeading) {
+      return byHeading;
+    }
+  }
+  if (suggestion.operation === 'update_summary') {
+    return visibleSections.find((sec) => sec.category === 'summary');
+  }
+  return undefined;
+}
+
+/**
+ * Assigns every pending AI suggestion to a visible bullet, item, section, add-section list, or fallback bucket.
+ */
+export function partitionPendingSuggestions(
+  visibleSections: ResumeSection[],
+  pendingSuggestions: ResumeEditSuggestion[]
+): PartitionedSuggestions {
+  const byBulletId = new Map<string, ResumeEditSuggestion[]>();
+  const byItemId = new Map<string, ResumeEditSuggestion[]>();
+  const bySectionId = new Map<string, ResumeEditSuggestion[]>();
+  const addSections: ResumeEditSuggestion[] = [];
+  const unmatched: ResumeEditSuggestion[] = [];
+
+  for (const sug of pendingSuggestions) {
+    if (sug.operation === 'add_section') {
+      addSections.push(sug);
+      continue;
+    }
+
+    const bulletId = findMatchingVisibleBulletId(visibleSections, sug);
+    if (bulletId) {
+      appendToBucket(byBulletId, bulletId, sug);
+      continue;
+    }
+
+    const matchedSection = resolveMatchingVisibleSection(visibleSections, sug);
+    if (matchedSection) {
+      const matchedItem = matchedSection.items.find((item) => item.id === sug.targetItemId);
+      if (matchedItem) {
+        appendToBucket(byItemId, matchedItem.id, sug);
+      } else {
+        appendToBucket(bySectionId, matchedSection.id, sug);
+      }
+      continue;
+    }
+
+    unmatched.push(sug);
+  }
+
+  return {
+    byBulletId,
+    byItemId,
+    bySectionId,
+    addSections,
+    unmatched,
+  };
+}
+
+/**
  * Renders the editable, printable resume canvas with inline diff cards and gap placeholders.
  */
 export const ResumeDocumentPane: React.FC<ResumeDocumentPaneProps> = ({
@@ -154,41 +277,31 @@ export const ResumeDocumentPane: React.FC<ResumeDocumentPaneProps> = ({
     setEditingItemId(null);
   };
 
+  const partitionedSuggestions = partitionPendingSuggestions(visibleSections, pendingSuggestions);
+
   /**
    * Returns pending AI suggestions attached to a specific bullet.
    */
   const getBulletSuggestions = (bulletId: string): ResumeEditSuggestion[] => {
-    return pendingSuggestions.filter((s) => s.targetBulletId === bulletId);
+    return partitionedSuggestions.byBulletId.get(bulletId) || [];
   };
 
   /**
-   * Returns pending AI suggestions targeting an item (additions without a specific bullet ID).
+   * Returns pending AI suggestions targeting an item.
    */
-  const getItemLevelSuggestions = (sectionId: string, itemId: string): ResumeEditSuggestion[] => {
-    return pendingSuggestions.filter((s) => {
-      return (
-        s.targetSectionId === sectionId &&
-        s.targetItemId === itemId &&
-        !s.targetBulletId
-      );
-    });
+  const getItemLevelSuggestions = (itemId: string): ResumeEditSuggestion[] => {
+    return partitionedSuggestions.byItemId.get(itemId) || [];
   };
 
   /**
    * Returns pending AI suggestions targeting a section broadly.
    */
   const getSectionLevelSuggestions = (sectionId: string): ResumeEditSuggestion[] => {
-    return pendingSuggestions.filter((s) => {
-      return (
-        s.operation !== 'add_section' &&
-        s.targetSectionId === sectionId &&
-        !s.targetItemId &&
-        !s.targetBulletId
-      );
-    });
+    return partitionedSuggestions.bySectionId.get(sectionId) || [];
   };
 
-  const addSectionSuggestions = pendingSuggestions.filter((s) => s.operation === 'add_section');
+  const addSectionSuggestions = partitionedSuggestions.addSections;
+  const unmatchedSuggestions = partitionedSuggestions.unmatched;
 
   /**
    * Finds the `GapPlaceholder` metadata associated with a bullet, if any.
@@ -382,7 +495,7 @@ export const ResumeDocumentPane: React.FC<ResumeDocumentPaneProps> = ({
    */
   const renderItemBlock = (section: ResumeSection, item: ResumeItem) => {
     const isEditingThisItem = editingItemId === item.id;
-    const itemSuggestions = getItemLevelSuggestions(section.id, item.id);
+    const itemSuggestions = getItemLevelSuggestions(item.id);
     const showEntryHeader = section.layout !== 'prose';
 
     let bulletIndent = '4px';
@@ -872,6 +985,40 @@ export const ResumeDocumentPane: React.FC<ResumeDocumentPaneProps> = ({
             onReject={onRejectSuggestion}
           />
         ))}
+
+      {/* Fallback Bucket for Suggestions Targeting Hidden or Unmatched Sections */}
+      {onAcceptSuggestion && onRejectSuggestion && unmatchedSuggestions.length > 0 && (
+        <div
+          className="no-print"
+          style={{
+            marginTop: '0.75rem',
+            padding: '10px 12px',
+            borderRadius: '8px',
+            backgroundColor: '#f8fafc',
+            border: '1px solid #cbd5e1',
+          }}
+        >
+          <div
+            style={{
+              fontSize: '0.82rem',
+              fontWeight: 700,
+              color: '#334155',
+              marginBottom: '6px',
+            }}
+          >
+            Additional Pending AI Suggestions
+          </div>
+          {unmatchedSuggestions.map((sug) => (
+            <ResumeSuggestionDiffCard
+              key={sug.id}
+              suggestion={sug}
+              canSaveToMaster={mode === 'tailored'}
+              onAccept={onAcceptSuggestion}
+              onReject={onRejectSuggestion}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Hidden Sections Tray (Tailored Mode Only, Never Printed) */}
       {hiddenSections.length > 0 && (
