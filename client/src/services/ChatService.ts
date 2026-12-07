@@ -117,6 +117,34 @@ export class ChatService {
       requestPayload.evaluationMeta = options.evaluationMeta;
     }
 
+    await this.postAndConsumeSse(url, requestPayload, callbacks);
+  }
+
+  /**
+   * Triggers a server-initiated resume review SSE stream for a selected evaluation persona.
+   */
+  public async streamPersonaReview(
+    personaId: string,
+    payload: {
+      sessionId?: string;
+      applicationId?: string;
+      tailoredResume?: unknown;
+    },
+    callbacks: ChatServiceCallbacks = {}
+  ): Promise<void> {
+    const encodedId = encodeURIComponent(personaId);
+    const url = `${this.baseUrl}/api/evaluation/personas/${encodedId}/review`;
+    await this.postAndConsumeSse(url, payload, callbacks);
+  }
+
+  /**
+   * Posts a JSON payload to an SSE endpoint and dispatches parsed event blocks to `callbacks`.
+   */
+  private async postAndConsumeSse(
+    url: string,
+    requestPayload: Record<string, unknown>,
+    callbacks: ChatServiceCallbacks
+  ): Promise<void> {
     const response = await fetch(url, {
       method: 'POST',
       headers: {

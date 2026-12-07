@@ -44,6 +44,32 @@ const healthService = new HealthService();
 const evaluationService = new EvaluationService();
 
 /**
+ * Resolves or generates a stable per-tab session ID stored in `sessionStorage`.
+ */
+function resolveEvaluationSessionId(): string {
+  const storageKey = 'cis4626.eval_session_id';
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const existing = window.sessionStorage.getItem(storageKey);
+      if (existing && existing.trim()) {
+        return existing.trim();
+      }
+      const nowMs = Date.now();
+      const randVal = Math.random();
+      const randBase36 = randVal.toString(36);
+      const suffix = randBase36.slice(2, 7);
+      const created = `sess-${nowMs.toString(36)}-${suffix}`;
+      window.sessionStorage.setItem(storageKey, created);
+      return created;
+    }
+  } catch {
+    // Ignore restricted sessionStorage access.
+  }
+  const fallbackMs = Date.now();
+  return `sess-${fallbackMs.toString(36)}`;
+}
+
+/**
  * Extracts a human-readable error message from an unknown thrown value.
  */
 function extractErrorMessage(err: unknown, fallback: string): string {
@@ -84,6 +110,7 @@ function getTabButtonStyle(isActive: boolean): React.CSSProperties {
  */
 export function App() {
   const activeProfileStore = useMemo(() => new ActiveProfileStore(), []);
+  const sessionId = useMemo(() => resolveEvaluationSessionId(), []);
   const [activeProfileId, setActiveProfileId] = useState<string>(() => activeProfileStore.load());
   const [personas, setPersonas] = useState<EvaluationPersonaPreset[]>([]);
   const [personasLoading, setPersonasLoading] = useState<boolean>(true);
@@ -224,6 +251,7 @@ export function App() {
 
       void evaluationService.logInteraction({
         profileMode,
+        sessionId,
         personaId,
         applicationId: activeApplicationId,
         action,
@@ -232,7 +260,7 @@ export function App() {
         metadata,
       });
     },
-    [activeProfileId, activeApplicationId]
+    [activeProfileId, activeApplicationId, sessionId]
   );
 
   /**
@@ -263,6 +291,7 @@ export function App() {
       setAutoPrompt(undefined);
       void evaluationService.logInteraction({
         profileMode: 'user',
+        sessionId,
         applicationId: userApps[0].id,
         action: 'persona_switched',
         targetId: 'user',
@@ -308,6 +337,7 @@ export function App() {
       setAutoPrompt({
         key: `${preset.id}:${targetJob.id}:${Date.now()}`,
         text: preset.initialReviewPrompt,
+        personaId: preset.id,
       });
     } else {
       setAutoPrompt(undefined);
@@ -315,6 +345,7 @@ export function App() {
 
     void evaluationService.logInteraction({
       profileMode: 'persona',
+      sessionId,
       personaId: preset.id,
       applicationId: targetJob.id,
       action: 'persona_switched',
@@ -357,10 +388,12 @@ export function App() {
     setAutoPrompt({
       key: `${preset.id}:${freshJob.id}:${Date.now()}`,
       text: preset.initialReviewPrompt,
+      personaId: preset.id,
     });
 
     void evaluationService.logInteraction({
       profileMode: 'persona',
+      sessionId,
       personaId: preset.id,
       applicationId: freshJob.id,
       action: 'persona_reset',
@@ -488,10 +521,11 @@ export function App() {
 
     return {
       profileMode,
+      sessionId,
       personaId,
       applicationId,
     };
-  }, [activeProfileId, activeApplication]);
+  }, [activeProfileId, activeApplication, sessionId]);
 
   /**
    * Renders the compact backend status pill for the top navigation bar.

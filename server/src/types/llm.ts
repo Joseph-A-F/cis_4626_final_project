@@ -251,6 +251,8 @@ export interface RawToolCallRecord {
 export interface EvaluationSessionMetadata {
   /** Active profile mode (`user` or `persona`). */
   profileMode: 'user' | 'persona';
+  /** Client session identifier grouping interactions and turns within a session. */
+  sessionId?: string;
   /** Persona identifier when `profileMode === 'persona'`. */
   personaId?: string;
   /** Active job application identifier on the client. */

@@ -1,16 +1,18 @@
 /**
  * @file EvaluationLogService.ts
- * @description Persists structured JSON evaluation logs for user/persona LLM turns and UI interactions.
+ * @description Persists structured plain `.json` evaluation logs organized by server start date, sessionId, and personaId.
  *
  * Purpose:
- * Implements the evaluation logging requirement from `spec/05_evaluation.md` so every user prompt,
- * persona auto-review prompt, context snapshot, model routing path, raw LLM output, and UI action
- * is written to disk in a dedicated log folder for empirical analysis and report generation.
+ * Implements the evaluation logging specification in `spec/05_evaluation.md`:
+ * - Plain `.json` files (not JSONL)
+ * - Folder hierarchy separated by `<serverStartDate>/<sessionId>/<personaId>/log.json`
+ * - Captures session identifiers, inputs, token usage, context snapshot, model routing, and
+ *   raw LLM outputs (including status and error).
  *
  * How it accomplishes this:
- * 1. Appends valid JSON lines to `<evalLogDir>/evaluation_interactions.jsonl`.
- * 2. Strips large base64 attachment payloads while retaining file names, MIME types, and extracted character counts.
- * 3. Provides `buildContextSnapshot()` and `readRecentLogs()` helpers for `ChatService` and `EvaluationController`.
+ * 1. Captures `serverStartDate` (`YYYY-MM-DD`) and `serverStartedAt` when instantiated at server startup.
+ * 2. Resolves sanitized folder paths `<logDir>/<serverStartDate>/<sessionId>/<personaId>/log.json`.
+ * 3. Reads, appends, and pretty-prints `EvaluationSessionJsonFile` documents safely.
  */
 
 import fs from 'fs';
@@ -20,6 +22,7 @@ import { ConfigService } from '../../core/ConfigService.js';
 import {
   EvaluationLlmTurnLog,
   EvaluationLogRecord,
+  EvaluationSessionJsonFile,
   EvaluationUserInteractionInput,
   EvaluationUserInteractionLog,
   LoggedAttachmentSummary,
@@ -27,18 +30,35 @@ import {
 } from '../../types/evaluation.js';
 import { ChatInputMessage, ResumeContextPayload } from '../../types/llm.js';
 
-const EVALUATION_LOG_FILENAME = 'evaluation_interactions.jsonl';
+const EVALUATION_JSON_FILENAME = 'log.json';
+const DEFAULT_SESSION_ID = 'default-session';
 
 /**
- * Service managing structured JSONL evaluation logging inside the server log directory.
+ * Sanitizes a path segment so session or persona IDs cannot escape the log directory.
+ */
+function sanitizeFolderSegment(raw: string | undefined, fallback: string): string {
+  if (!raw || !raw.trim()) {
+    return fallback;
+  }
+  const trimmed = raw.trim();
+  const cleaned = trimmed.replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return fallback;
+  }
+  return cleaned;
+}
+
+/**
+ * Service managing structured plain `.json` evaluation logs separated by date, sessionId, and personaId.
  */
 export class EvaluationLogService extends BaseService {
   private readonly logDir: string;
-  private readonly logFilePath: string;
+  private readonly serverStartedAt: string;
+  private readonly serverStartDate: string;
   private traceCounter = 0;
 
   /**
-   * Initializes the logger with the configured log folder path.
+   * Initializes the logger with the configured root log folder and captures the server start date.
    */
   constructor(config: ConfigService = ConfigService.getInstance(), customLogDir?: string) {
     super();
@@ -47,14 +67,39 @@ export class EvaluationLogService extends BaseService {
     } else {
       this.logDir = config.evalLogDir;
     }
-    this.logFilePath = path.join(this.logDir, EVALUATION_LOG_FILENAME);
+
+    const startDate = new Date();
+    this.serverStartedAt = startDate.toISOString();
+    this.serverStartDate = this.serverStartedAt.slice(0, 10);
   }
 
   /**
-   * Returns the absolute file path where evaluation JSON records are appended.
+   * Returns the server startup date key (`YYYY-MM-DD`) used as the top-level log subfolder.
    */
-  public getLogFilePath(): string {
-    return this.logFilePath;
+  public getServerStartDate(): string {
+    return this.serverStartDate;
+  }
+
+  /**
+   * Returns the root evaluation log directory path.
+   */
+  public getLogRootDir(): string {
+    return this.logDir;
+  }
+
+  /**
+   * Resolves the plain `.json` log file path for a specific `(sessionId, personaId)` pair.
+   */
+  public getSessionLogFilePath(sessionId?: string, personaId?: string): string {
+    const safeSession = sanitizeFolderSegment(sessionId, DEFAULT_SESSION_ID);
+    const safePersona = sanitizeFolderSegment(personaId, 'user');
+    return path.join(
+      this.logDir,
+      this.serverStartDate,
+      safeSession,
+      safePersona,
+      EVALUATION_JSON_FILENAME
+    );
   }
 
   /**
@@ -157,24 +202,39 @@ export class EvaluationLogService extends BaseService {
   }
 
   /**
-   * Appends a complete LLM turn trace record to the JSONL log file.
+   * Appends a complete LLM turn trace record to the matching plain `.json` session log file.
    */
   public logLlmTurn(record: EvaluationLlmTurnLog): void {
-    this.appendRecord(record);
+    this.appendRecord(
+      record,
+      record.sessionIdentifiers.sessionId,
+      record.sessionIdentifiers.personaId
+    );
   }
 
   /**
-   * Appends a client UI interaction record (e.g., persona switch, accept/reject diff) to the log file.
+   * Appends a client UI interaction record to the matching plain `.json` session log file.
    */
   public logUserInteraction(input: EvaluationUserInteractionInput): EvaluationUserInteractionLog {
     const currentDate = new Date();
+    const sessionId = sanitizeFolderSegment(input.sessionId, DEFAULT_SESSION_ID);
+
+    let resolvedPersona = 'user';
+    if (input.profileMode === 'persona' && input.personaId) {
+      resolvedPersona = sanitizeFolderSegment(input.personaId, 'persona');
+    } else if (input.personaId) {
+      resolvedPersona = sanitizeFolderSegment(input.personaId, 'user');
+    }
+
     const record: EvaluationUserInteractionLog = {
       recordType: 'user_interaction',
       sessionIdentifiers: {
         traceId: this.createTraceId('ui'),
         timestamp: currentDate.toISOString(),
+        serverStartDate: this.serverStartDate,
+        sessionId,
         profileMode: input.profileMode,
-        personaId: input.personaId,
+        personaId: resolvedPersona,
         applicationId: input.applicationId,
       },
       interaction: {
@@ -185,58 +245,117 @@ export class EvaluationLogService extends BaseService {
       },
     };
 
-    this.appendRecord(record);
+    this.appendRecord(record, sessionId, resolvedPersona);
     return record;
   }
 
   /**
-   * Reads up to `limit` most recent evaluation log entries from disk.
+   * Reads up to `limit` most recent evaluation log entries across all `.json` files in `logDir`.
    */
   public readRecentLogs(limit: number = 50): EvaluationLogRecord[] {
-    if (!fs.existsSync(this.logFilePath)) {
+    if (!fs.existsSync(this.logDir)) {
       return [];
     }
 
+    const jsonFiles = this.collectJsonFiles(this.logDir);
+    const allEntries: EvaluationLogRecord[] = [];
+
+    for (const filePath of jsonFiles) {
+      try {
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<EvaluationSessionJsonFile>;
+        if (parsed && Array.isArray(parsed.entries)) {
+          for (const entry of parsed.entries) {
+            allEntries.push(entry);
+          }
+        }
+      } catch {
+        // Skip malformed files without breaking log retrieval.
+      }
+    }
+
+    allEntries.sort((a, b) => {
+      return a.sessionIdentifiers.timestamp.localeCompare(b.sessionIdentifiers.timestamp);
+    });
+
+    if (allEntries.length <= limit) {
+      return allEntries;
+    }
+
+    return allEntries.slice(allEntries.length - limit);
+  }
+
+  /**
+   * Appends `record` into the plain `.json` file for `<serverStartDate>/<sessionId>/<personaId>/log.json`.
+   */
+  private appendRecord(
+    record: EvaluationLogRecord,
+    sessionId: string,
+    personaId: string
+  ): void {
     try {
-      const rawContent = fs.readFileSync(this.logFilePath, 'utf-8');
-      const lines = rawContent.split('\n');
-      const parsed: EvaluationLogRecord[] = [];
+      const safeSession = sanitizeFolderSegment(sessionId, DEFAULT_SESSION_ID);
+      const safePersona = sanitizeFolderSegment(personaId, 'user');
+      const targetFile = this.getSessionLogFilePath(safeSession, safePersona);
+      const targetDir = path.dirname(targetFile);
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) {
-          continue;
-        }
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+
+      let doc: EvaluationSessionJsonFile = {
+        serverStartDate: this.serverStartDate,
+        serverStartedAt: this.serverStartedAt,
+        sessionId: safeSession,
+        personaId: safePersona,
+        entries: [],
+      };
+
+      if (fs.existsSync(targetFile)) {
         try {
-          parsed.push(JSON.parse(trimmed) as EvaluationLogRecord);
+          const existingRaw = fs.readFileSync(targetFile, 'utf-8');
+          const existingParsed = JSON.parse(existingRaw) as Partial<EvaluationSessionJsonFile>;
+          if (existingParsed && Array.isArray(existingParsed.entries)) {
+            doc = {
+              serverStartDate: existingParsed.serverStartDate || this.serverStartDate,
+              serverStartedAt: existingParsed.serverStartedAt || this.serverStartedAt,
+              sessionId: existingParsed.sessionId || safeSession,
+              personaId: existingParsed.personaId || safePersona,
+              entries: existingParsed.entries,
+            };
+          }
         } catch {
-          // Skip malformed lines without breaking log retrieval.
+          // If an existing file is corrupted, reinitialize clean JSON entries.
         }
       }
 
-      if (parsed.length <= limit) {
-        return parsed;
-      }
-
-      return parsed.slice(parsed.length - limit);
+      doc.entries.push(record);
+      const formatted = JSON.stringify(doc, null, 2);
+      fs.writeFileSync(targetFile, `${formatted}\n`, 'utf-8');
     } catch (err: unknown) {
-      console.warn('[EvaluationLogService] Failed to read evaluation logs:', err);
-      return [];
+      console.warn('[EvaluationLogService] Failed to write evaluation JSON log:', err);
     }
   }
 
   /**
-   * Ensures the log directory exists and appends a single serialized JSON line safely.
+   * Recursively collects all `.json` files under `rootDir`.
    */
-  private appendRecord(record: EvaluationLogRecord): void {
-    try {
-      if (!fs.existsSync(this.logDir)) {
-        fs.mkdirSync(this.logDir, { recursive: true });
+  private collectJsonFiles(rootDir: string): string[] {
+    const collected: string[] = [];
+    const entries = fs.readdirSync(rootDir, { withFileTypes: true });
+
+    for (const entry of entries) {
+      const fullPath = path.join(rootDir, entry.name);
+      if (entry.isDirectory()) {
+        const nested = this.collectJsonFiles(fullPath);
+        for (const item of nested) {
+          collected.push(item);
+        }
+      } else if (entry.isFile() && entry.name.endsWith('.json')) {
+        collected.push(fullPath);
       }
-      const line = JSON.stringify(record);
-      fs.appendFileSync(this.logFilePath, `${line}\n`, 'utf-8');
-    } catch (err: unknown) {
-      console.warn('[EvaluationLogService] Failed to append evaluation log record:', err);
     }
+
+    return collected;
   }
 }

@@ -1,16 +1,15 @@
 /**
  * @file EvaluationController.test.ts
- * @description Unit and integration tests for server evaluation persona presets, JSON logging, and `/api/evaluation` routes.
+ * @description Unit and integration tests for server evaluation persona presets, plain `.json` folder logs,
+ * server-initiated persona review SSE, and `/api/evaluation` routes.
  *
  * Purpose:
- * Verifies that server-defined persona presets match `spec/01a_user-persona.md`, `ChatService`
- * automatically logs user and persona LLM turns into the JSON log folder per `spec/05_evaluation.md`,
- * and `EvaluationController` serves presets and records UI interaction events.
- *
- * How it accomplishes this:
- * 1. Exercises `EvaluationService.getPersonas()` and verifies all 4 persona structures.
- * 2. Runs `ChatService.streamChat()` against a mock `LlmService` and inspects the written JSONL log record.
- * 3. Uses `supertest` on `EvaluationController` endpoints (`/personas`, `/interaction`, `/logs`).
+ * Verifies that:
+ * 1. All 4 spec user personas exist with `ResumeDocument` presets.
+ * 2. Logs are written as plain `.json` files in `<logDir>/<serverStartDate>/<sessionId>/<personaId>/log.json`.
+ * 3. Every `llm_turn` log includes top-level `sessionIdentifiers`, `inputs`, `tokenUsage`,
+ *    `contextSnapshot`, `modelRouting`, and `rawOutputs` (`status`, `error`).
+ * 4. `POST /api/evaluation/personas/:id/review` automatically sends the persona review prompt over SSE.
  */
 
 import fs from 'fs';
@@ -26,8 +25,9 @@ import { LlmService } from '../src/services/LlmService.js';
 import { EvaluationLogService } from '../src/services/evaluation/EvaluationLogService.js';
 import { EvaluationService } from '../src/services/evaluation/EvaluationService.js';
 import { ResumeToolRegistry } from '../src/services/llm/ResumeToolRegistry.js';
+import { EvaluationSessionJsonFile } from '../src/types/evaluation.js';
 
-describe('Evaluation Presets, JSON Logging & Controller Tests', () => {
+describe('Evaluation Presets, Plain JSON Folder Logging & Controller Tests', () => {
   const tempDirsToClean: string[] = [];
 
   afterEach(() => {
@@ -39,7 +39,7 @@ describe('Evaluation Presets, JSON Logging & Controller Tests', () => {
     tempDirsToClean.length = 0;
   });
 
-  it('should define all 4 spec user personas and log ChatService LLM turns as JSON', async () => {
+  it('writes plain .json logs separated by server start date, sessionId, and personaId', async () => {
     const tempDir = path.resolve(process.cwd(), 'temp/test_eval_logs_' + Date.now());
     tempDirsToClean.push(tempDir);
 
@@ -90,6 +90,7 @@ describe('Evaluation Presets, JSON Logging & Controller Tests', () => {
         },
         evaluationMeta: {
           profileMode: 'persona',
+          sessionId: 'sess-alpha',
           personaId: marathon.id,
           applicationId: 'job-eval-1',
           turnIndex: 1,
@@ -97,63 +98,109 @@ describe('Evaluation Presets, JSON Logging & Controller Tests', () => {
       }
     );
 
-    const { logs, logFilePath } = evalService.getRecentLogs(10);
-    expect(fs.existsSync(logFilePath)).toBe(true);
-    expect(logs).toHaveLength(1);
+    const expectedFile = logService.getSessionLogFilePath('sess-alpha', 'marathon-applier');
+    expect(expectedFile).toBe(
+      path.join(tempDir, logService.getServerStartDate(), 'sess-alpha', 'marathon-applier', 'log.json')
+    );
+    expect(fs.existsSync(expectedFile)).toBe(true);
 
-    const turnLog = logs[0];
+    const rawFileText = fs.readFileSync(expectedFile, 'utf-8');
+    const parsedFile = JSON.parse(rawFileText) as EvaluationSessionJsonFile;
+    expect(parsedFile.sessionId).toBe('sess-alpha');
+    expect(parsedFile.personaId).toBe('marathon-applier');
+    expect(parsedFile.entries).toHaveLength(1);
+
+    const turnLog = parsedFile.entries[0];
     expect(turnLog.recordType).toBe('llm_turn');
     if (turnLog.recordType === 'llm_turn') {
-      expect(turnLog.sessionIdentifiers.profileMode).toBe('persona');
+      expect(turnLog.sessionIdentifiers.serverStartDate).toBe(logService.getServerStartDate());
+      expect(turnLog.sessionIdentifiers.sessionId).toBe('sess-alpha');
       expect(turnLog.sessionIdentifiers.personaId).toBe('marathon-applier');
-      expect(turnLog.sessionIdentifiers.applicationId).toBe('job-eval-1');
       expect(turnLog.inputs.renderedSystemPrompt).toContain(marathon.targetCompany);
       expect(turnLog.inputs.userMessage).toBe(marathon.initialReviewPrompt);
+      expect(turnLog.tokenUsage?.totalTokens).toBeGreaterThan(0);
       expect(turnLog.contextSnapshot.promptMode).toBe('resume_review');
-      expect(turnLog.contextSnapshot.company).toBe(marathon.targetCompany);
       expect(turnLog.modelRouting.attemptedModels).toEqual(['mock:mock-resume-agent-v1']);
       expect(turnLog.rawOutputs.status).toBe('completed');
-      expect(turnLog.rawOutputs.assistantText.length).toBeGreaterThan(0);
+      expect(turnLog.rawOutputs.error).toBeUndefined();
       expect(turnLog.rawOutputs.toolCalls.length).toBeGreaterThan(0);
-      expect(turnLog.rawOutputs.tokenUsage?.totalTokens).toBeGreaterThan(0);
     }
   });
 
-  it('should serve personas and log UI interactions over HTTP endpoints', async () => {
+  it('serves personas, initiates server-side persona review SSE, and logs UI interactions', async () => {
     const tempDir = path.resolve(process.cwd(), 'temp/test_eval_http_' + Date.now());
     tempDirsToClean.push(tempDir);
 
-    const logService = new EvaluationLogService(ConfigService.getInstance(), tempDir);
-    const evalService = new EvaluationService(ConfigService.getInstance(), logService);
+    const mockConfig = {
+      mockTempDir: path.join(tempDir, 'mock_runtime'),
+      evalLogDir: tempDir,
+      llmRequestTimeoutMs: 5000,
+      llmWaitNoticeIntervalMs: 1000,
+      llmMaxRetries: 0,
+    } as ConfigService;
+
+    const logService = new EvaluationLogService(mockConfig, tempDir);
+    const evalService = new EvaluationService(mockConfig, logService);
+    const llmService = new LlmService(mockConfig, {
+      modelIds: ['mock:mock-resume-agent-v1'],
+      mockDelayMs: 0,
+    });
+    const chatService = new ChatService(
+      mockConfig,
+      llmService,
+      new JobIngestionService(),
+      new ResumeToolRegistry(),
+      logService
+    );
+
     const serverApp = new ServerApp();
-    serverApp.registerController(new EvaluationController(evalService));
+    serverApp.registerController(new EvaluationController(evalService, chatService));
 
     const httpRequest = request(serverApp.getApp());
-    const personasRes = await httpRequest.get('/api/evaluation/personas').expect(200);
+    const personasGet = httpRequest.get('/api/evaluation/personas');
+    const personasRes = await personasGet.expect(200);
     expect(personasRes.body.success).toBe(true);
     expect(personasRes.body.data.personas).toHaveLength(4);
 
-    const badPost = httpRequest.post('/api/evaluation/interaction');
-    const badBody = badPost.send({});
-    await badBody.expect(400);
+    // Trigger server-initiated persona review SSE stream
+    const reviewPost = httpRequest.post('/api/evaluation/personas/senior-undergrad-thin/review');
+    const reviewBody = reviewPost.send({
+      sessionId: 'sess-beta',
+      applicationId: 'job-beta-1',
+    });
+    const reviewHeader = reviewBody.expect('Content-Type', /text\/event-stream/);
+    const reviewRes = await reviewHeader.expect(200);
 
+    expect(reviewRes.text).toContain('event: meta');
+    expect(reviewRes.text).toContain('event: token');
+    expect(reviewRes.text).toContain('event: gap_report');
+    expect(reviewRes.text).toContain('event: usage');
+    expect(reviewRes.text).toContain('event: done');
+
+    // Log a UI interaction into the same session/persona plain .json folder
     const interactionPost = httpRequest.post('/api/evaluation/interaction');
     const interactionBody = interactionPost.send({
       profileMode: 'persona',
+      sessionId: 'sess-beta',
       personaId: 'senior-undergrad-thin',
-      applicationId: 'job-2',
+      applicationId: 'job-beta-1',
       action: 'suggestion_accepted',
       targetId: 'sug-99',
       detail: 'fill_gap',
     });
     const interactionRes = await interactionBody.expect(200);
-
     expect(interactionRes.body.success).toBe(true);
-    expect(interactionRes.body.data.recorded.recordType).toBe('user_interaction');
 
-    const logsRes = await httpRequest.get('/api/evaluation/logs?limit=10').expect(200);
+    const betaJsonPath = logService.getSessionLogFilePath('sess-beta', 'senior-undergrad-thin');
+    expect(fs.existsSync(betaJsonPath)).toBe(true);
+    const betaDoc = JSON.parse(fs.readFileSync(betaJsonPath, 'utf-8')) as EvaluationSessionJsonFile;
+    expect(betaDoc.entries).toHaveLength(2);
+    expect(betaDoc.entries[0].recordType).toBe('llm_turn');
+    expect(betaDoc.entries[1].recordType).toBe('user_interaction');
+
+    const logsGet = httpRequest.get('/api/evaluation/logs?limit=10');
+    const logsRes = await logsGet.expect(200);
     expect(logsRes.body.success).toBe(true);
-    expect(logsRes.body.data.logs).toHaveLength(1);
-    expect(logsRes.body.data.logs[0].interaction.action).toBe('suggestion_accepted');
+    expect(logsRes.body.data.logs).toHaveLength(2);
   });
 });

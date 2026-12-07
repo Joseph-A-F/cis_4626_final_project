@@ -321,6 +321,16 @@ export class ChatService extends BaseService implements IChatService {
       turnIndex = meta.turnIndex;
     }
 
+    let sessionId = 'default-session';
+    if (meta && meta.sessionId && meta.sessionId.trim()) {
+      sessionId = meta.sessionId.trim();
+    }
+
+    let personaId = 'user';
+    if (profileMode === 'persona' && meta && meta.personaId && meta.personaId.trim()) {
+      personaId = meta.personaId.trim();
+    }
+
     const currentDate = new Date();
     const timestamp = currentDate.toISOString();
 
@@ -329,8 +339,10 @@ export class ChatService extends BaseService implements IChatService {
       sessionIdentifiers: {
         traceId: this.evaluationLogService.createTraceId('turn'),
         timestamp,
+        serverStartDate: this.evaluationLogService.getServerStartDate(),
+        sessionId,
         profileMode,
-        personaId: meta?.personaId,
+        personaId,
         applicationId: meta?.applicationId,
         turnIndex,
       },
@@ -340,6 +352,7 @@ export class ChatService extends BaseService implements IChatService {
         historyMessageCount: params.ingestedMessages.length,
         attachments: this.evaluationLogService.summarizeAttachments(params.ingestedMessages),
       },
+      tokenUsage: params.tokenUsage,
       contextSnapshot: this.evaluationLogService.buildContextSnapshot(
         params.options?.resumeContext
       ),
@@ -355,7 +368,6 @@ export class ChatService extends BaseService implements IChatService {
         toolCalls: params.toolCalls,
         gapReport: params.gapReport,
         suggestions: params.suggestions,
-        tokenUsage: params.tokenUsage,
         status: params.status,
         error: params.error,
       },

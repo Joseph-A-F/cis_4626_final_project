@@ -42,6 +42,7 @@ chatService.logConfigurationReport();
 serverApp.registerController(new HealthController());
 serverApp.registerController(new ChatController(chatService));
 serverApp.registerController(new ResumeImportController(resumeImportService));
+serverApp.registerController(new EvaluationController(evaluationService, chatService));
 serverApp.registerController(new EvaluationController(evaluationService));
 
 // Start the HTTP server and exit cleanly with a diagnostic log if binding fails.

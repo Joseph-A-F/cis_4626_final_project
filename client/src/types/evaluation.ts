@@ -43,6 +43,8 @@ export interface EvaluationPersonaPreset {
 export interface EvaluationSessionMetadata {
   /** Active profile mode (`user` or `persona`). */
   profileMode: 'user' | 'persona';
+  /** Client session identifier grouping interactions and turns within a session. */
+  sessionId?: string;
   /** Persona identifier when `profileMode === 'persona'`. */
   personaId?: string;
   /** Active job application identifier. */
@@ -57,6 +59,8 @@ export interface EvaluationSessionMetadata {
 export interface EvaluationInteractionPayload {
   /** Active profile mode (`user` or `persona`). */
   profileMode: 'user' | 'persona';
+  /** Client session identifier grouping related interactions. */
+  sessionId?: string;
   /** Persona identifier when in persona mode. */
   personaId?: string;
   /** Active job application ID if applicable. */

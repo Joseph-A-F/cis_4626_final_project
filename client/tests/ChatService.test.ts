@@ -273,4 +273,48 @@ describe('ChatService Client Unit Tests', () => {
     expect(diagnostics.tokenUsage).toHaveLength(1);
     expect(diagnostics.tokenUsage[0].totalTokens).toBe(190);
   });
+
+  it('should stream server-initiated persona review SSE events', async () => {
+    const ssePayload = [
+      'event: meta\ndata: {"id":"mock","brandName":"Local Mock Provider","brandColor":"#4f46e5","model":"mock-resume-agent-v1"}\n\n',
+      'event: token\ndata: {"chunk":"Reviewing persona..."}\n\n',
+      'event: usage\ndata: {"providerId":"mock","brandName":"Local Mock Provider","model":"mock-resume-agent-v1","inputTokens":80,"outputTokens":20,"totalTokens":100,"requestCount":1,"source":"estimated","updatedAt":"2026-12-07T00:00:00.000Z"}\n\n',
+      'event: done\ndata: {"status":"completed"}\n\n',
+    ].join('');
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(ssePayload));
+        controller.close();
+      },
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    );
+
+    const tokens: string[] = [];
+    let isDone = false;
+    await chatService.streamPersonaReview(
+      'marathon-applier',
+      { sessionId: 'sess-1', applicationId: 'job-1' },
+      {
+        onToken: (t) => tokens.push(t),
+        onDone: () => {
+          isDone = true;
+        },
+      }
+    );
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/api/evaluation/personas/marathon-applier/review'),
+      expect.objectContaining({ method: 'POST' })
+    );
+    expect(tokens.join('')).toBe('Reviewing persona...');
+    expect(isDone).toBe(true);
+  });
 });

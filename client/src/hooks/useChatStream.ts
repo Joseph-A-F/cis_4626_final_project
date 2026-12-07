@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChatService, OutboundChatMessage } from '../services/ChatService';
+import { ChatService, ChatServiceCallbacks, OutboundChatMessage } from '../services/ChatService';
 import { TokenUsageStore } from '../services/storage/StorageRepository';
 import { getProviderTheme } from '../theme/providerThemes';
 import {
@@ -95,8 +95,10 @@ function computeInputLoadingLabel(isStreaming: boolean, messages: ChatMessage[])
 export interface AutoPromptTrigger {
   /** Unique key ensuring each auto-prompt only triggers once. */
   key: string;
-  /** Initial resume-review prompt text sent automatically. */
+  /** Initial resume-review prompt text displayed as the initial turn. */
   text: string;
+  /** When set, calls the server-initiated persona review endpoint (`/api/evaluation/personas/:id/review`). */
+  personaId?: string;
 }
 
 /**
@@ -282,19 +284,16 @@ export function useChatStream(
   }, [chatService]);
 
   /**
-   * Appends the user's message (plus attachments), opens a streaming assistant placeholder, and handles SSE callbacks.
+   * Executes a streaming SSE lifecycle (either regular chat or server-initiated persona review).
    */
-  const handleSendMessage = async (userText: string, attachments: ChatAttachment[] = []) => {
-    const trimmedText = userText.trim();
-    if ((!trimmedText && attachments.length === 0) || isStreaming) {
-      return;
-    }
-
-    let displayContent = userText;
-    if (!trimmedText && attachments.length > 0) {
-      displayContent = `Please transcribe and analyze the attached job posting (${attachments.length} file(s)).`;
-    }
-
+  const runStreamLifecycle = async (
+    displayContent: string,
+    attachments: ChatAttachment[],
+    invokeStream: (
+      callbacks: ChatServiceCallbacks,
+      updatedMessages: ChatMessage[]
+    ) => Promise<void>
+  ) => {
     const timestamp = formatCurrentTime();
     const attachmentSummaries = attachments.map((att) => {
       return {
@@ -340,21 +339,6 @@ export function useChatStream(
     setStreamError(null);
     setIsStreaming(true);
 
-    const apiMessages: OutboundChatMessage[] = updatedMessages.map((msg, idx) => {
-      const isNewestUserTurn = idx === updatedMessages.length - 1;
-      if (isNewestUserTurn && attachments.length > 0) {
-        return {
-          role: msg.role,
-          content: msg.content,
-          attachments,
-        };
-      }
-      return {
-        role: msg.role,
-        content: msg.content,
-      };
-    });
-
     let accumulatedContent = '';
     let streamClosedCleanly = false;
     let suggestionsInTurn = 0;
@@ -364,154 +348,134 @@ export function useChatStream(
       shouldPersistMessagesRef.current = true;
     };
 
-    let streamOptions:
-      | { resumeContext?: ResumeContextPayload; evaluationMeta?: EvaluationSessionMetadata }
-      | undefined;
-    if (resumeContext || evaluationMeta) {
-      const userTurnCount = updatedMessages.filter((msg) => msg.role === 'user').length;
-      let resolvedMeta: EvaluationSessionMetadata | undefined;
-      if (evaluationMeta) {
-        resolvedMeta = {
-          ...evaluationMeta,
-          turnIndex: userTurnCount,
+    const sseCallbacks: ChatServiceCallbacks = {
+      onStatus: (status) => {
+        const theme = getProviderTheme(status.providerId);
+        const pendingProvider: ProviderMetadata = {
+          id: status.providerId,
+          brandName: status.brandName,
+          brandColor: theme.primaryColor,
+          model: status.model,
         };
-      }
-      streamOptions = {
-        resumeContext,
-        evaluationMeta: resolvedMeta,
-      };
-    }
+        setMessages((prev) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+            return {
+              ...msg,
+              provider: pendingProvider,
+              statusMessage: status.message,
+            };
+          });
+        });
+      },
+      onFailover: (notice) => {
+        accumulatedContent = '';
+        setFailoverNotices((prev) => [...prev, notice]);
+
+        let failoverStatus = `${notice.failedProvider} failed.`;
+        if (notice.nextProvider) {
+          failoverStatus = `${notice.failedProvider} failed — switching to ${notice.nextProvider}...`;
+        }
+
+        setMessages((prev) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+            return {
+              ...msg,
+              content: '',
+              statusMessage: failoverStatus,
+            };
+          });
+        });
+      },
+      onMeta: (meta) => {
+        setCurrentProvider(meta);
+        setMessages((prev) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+            return { ...msg, provider: meta };
+          });
+        });
+      },
+      onToken: (token) => {
+        accumulatedContent += token;
+        setMessages((prev) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+            return { ...msg, content: accumulatedContent, statusMessage: undefined };
+          });
+        });
+      },
+      onGapReport: (report) => {
+        gapsInTurn += report.gaps.length;
+        if (onGapReportReceivedRef.current) {
+          onGapReportReceivedRef.current(report);
+        }
+        setMessages((prev) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+            return { ...msg, gapCount: gapsInTurn };
+          });
+        });
+      },
+      onSuggestion: (suggestion) => {
+        suggestionsInTurn += 1;
+        if (onSuggestionReceivedRef.current) {
+          onSuggestionReceivedRef.current(suggestion);
+        }
+        setMessages((prev) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+            return { ...msg, suggestionCount: suggestionsInTurn };
+          });
+        });
+      },
+      onUsage: (usage) => {
+        const updatedUsage = tokenUsageStore.recordTurn(usage);
+        setTokenUsage(updatedUsage);
+        setMessages((prev) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+            return { ...msg, tokenUsage: usage };
+          });
+        });
+      },
+      onDone: () => {
+        streamClosedCleanly = true;
+        markShouldPersist();
+        setMessages((prev) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+            let finalBody = msg.content;
+            if (!finalBody && (suggestionsInTurn > 0 || gapsInTurn > 0)) {
+              finalBody = 'I have updated your Resume Review pane with suggested edits and gaps to confirm.';
+            }
+            return {
+              ...msg,
+              content: finalBody,
+              isStreaming: false,
+              statusMessage: undefined,
+            };
+          });
+        });
+        setIsStreaming(false);
+      },
+      onError: (err) => {
+        streamClosedCleanly = true;
+        setStreamError(err);
+        let fallbackText = `⚠️ Error: ${err}. Please check your server console.`;
+        if (accumulatedContent) {
+          fallbackText = accumulatedContent;
+        }
+        markShouldPersist();
+        setMessages((prev) => {
+          return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+            return {
+              ...msg,
+              content: fallbackText,
+              isStreaming: false,
+              statusMessage: undefined,
+            };
+          });
+        });
+        setIsStreaming(false);
+      },
+    };
 
     try {
-      await chatService.streamMessage(
-        apiMessages,
-        {
-          onStatus: (status) => {
-            const theme = getProviderTheme(status.providerId);
-            const pendingProvider: ProviderMetadata = {
-              id: status.providerId,
-              brandName: status.brandName,
-              brandColor: theme.primaryColor,
-              model: status.model,
-            };
-            setMessages((prev) => {
-              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-                return {
-                  ...msg,
-                  provider: pendingProvider,
-                  statusMessage: status.message,
-                };
-              });
-            });
-          },
-          onFailover: (notice) => {
-            accumulatedContent = '';
-            setFailoverNotices((prev) => [...prev, notice]);
-
-            let failoverStatus = `${notice.failedProvider} failed.`;
-            if (notice.nextProvider) {
-              failoverStatus = `${notice.failedProvider} failed — switching to ${notice.nextProvider}...`;
-            }
-
-            setMessages((prev) => {
-              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-                return {
-                  ...msg,
-                  content: '',
-                  statusMessage: failoverStatus,
-                };
-              });
-            });
-          },
-          onMeta: (meta) => {
-            setCurrentProvider(meta);
-            setMessages((prev) => {
-              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-                return { ...msg, provider: meta };
-              });
-            });
-          },
-          onToken: (token) => {
-            accumulatedContent += token;
-            setMessages((prev) => {
-              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-                return { ...msg, content: accumulatedContent, statusMessage: undefined };
-              });
-            });
-          },
-          onGapReport: (report) => {
-            gapsInTurn += report.gaps.length;
-            if (onGapReportReceivedRef.current) {
-              onGapReportReceivedRef.current(report);
-            }
-            setMessages((prev) => {
-              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-                return { ...msg, gapCount: gapsInTurn };
-              });
-            });
-          },
-          onSuggestion: (suggestion) => {
-            suggestionsInTurn += 1;
-            if (onSuggestionReceivedRef.current) {
-              onSuggestionReceivedRef.current(suggestion);
-            }
-            setMessages((prev) => {
-              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-                return { ...msg, suggestionCount: suggestionsInTurn };
-              });
-            });
-          },
-          onUsage: (usage) => {
-            const updatedUsage = tokenUsageStore.recordTurn(usage);
-            setTokenUsage(updatedUsage);
-            setMessages((prev) => {
-              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-                return { ...msg, tokenUsage: usage };
-              });
-            });
-          },
-          onDone: () => {
-            streamClosedCleanly = true;
-            markShouldPersist();
-            setMessages((prev) => {
-              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-                let finalBody = msg.content;
-                if (!finalBody && (suggestionsInTurn > 0 || gapsInTurn > 0)) {
-                  finalBody = 'I have updated your Resume Review pane with suggested edits and gaps to confirm.';
-                }
-                return {
-                  ...msg,
-                  content: finalBody,
-                  isStreaming: false,
-                  statusMessage: undefined,
-                };
-              });
-            });
-            setIsStreaming(false);
-          },
-          onError: (err) => {
-            streamClosedCleanly = true;
-            setStreamError(err);
-            let fallbackText = `⚠️ Error: ${err}. Please check your server console.`;
-            if (accumulatedContent) {
-              fallbackText = accumulatedContent;
-            }
-            markShouldPersist();
-            setMessages((prev) => {
-              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
-                return {
-                  ...msg,
-                  content: fallbackText,
-                  isStreaming: false,
-                  statusMessage: undefined,
-                };
-              });
-            });
-            setIsStreaming(false);
-          },
-        },
-        streamOptions
-      );
+      await invokeStream(sseCallbacks, updatedMessages);
     } catch (err: unknown) {
       streamClosedCleanly = true;
       const errorMsg = extractErrorMessage(err, 'Failed to connect to chat API');
@@ -558,12 +522,87 @@ export function useChatStream(
     }
   };
 
+  /**
+   * Appends the user's message (plus attachments), opens a streaming assistant placeholder, and handles SSE callbacks.
+   */
+  const handleSendMessage = async (userText: string, attachments: ChatAttachment[] = []) => {
+    const trimmedText = userText.trim();
+    if ((!trimmedText && attachments.length === 0) || isStreaming) {
+      return;
+    }
+
+    let displayContent = userText;
+    if (!trimmedText && attachments.length > 0) {
+      displayContent = `Please transcribe and analyze the attached job posting (${attachments.length} file(s)).`;
+    }
+
+    await runStreamLifecycle(displayContent, attachments, async (callbacks, updatedMessages) => {
+      const apiMessages: OutboundChatMessage[] = updatedMessages.map((msg, idx) => {
+        const isNewestUserTurn = idx === updatedMessages.length - 1;
+        if (isNewestUserTurn && attachments.length > 0) {
+          return {
+            role: msg.role,
+            content: msg.content,
+            attachments,
+          };
+        }
+        return {
+          role: msg.role,
+          content: msg.content,
+        };
+      });
+
+      let streamOptions:
+        | { resumeContext?: ResumeContextPayload; evaluationMeta?: EvaluationSessionMetadata }
+        | undefined;
+      if (resumeContext || evaluationMeta) {
+        const userTurnCount = updatedMessages.filter((msg) => msg.role === 'user').length;
+        let resolvedMeta: EvaluationSessionMetadata | undefined;
+        if (evaluationMeta) {
+          resolvedMeta = {
+            ...evaluationMeta,
+            turnIndex: userTurnCount,
+          };
+        }
+        streamOptions = {
+          resumeContext,
+          evaluationMeta: resolvedMeta,
+        };
+      }
+
+      await chatService.streamMessage(apiMessages, callbacks, streamOptions);
+    });
+  };
+
+  /**
+   * Triggers a server-initiated resume review SSE stream when switching to a fresh persona.
+   */
+  const handleStartPersonaReview = async (personaId: string, initialPromptText: string) => {
+    if (isStreaming) {
+      return;
+    }
+
+    await runStreamLifecycle(initialPromptText, [], async (callbacks) => {
+      await chatService.streamPersonaReview(
+        personaId,
+        {
+          sessionId: evaluationMeta?.sessionId,
+          applicationId: evaluationMeta?.applicationId,
+          tailoredResume: resumeContext?.tailoredResume,
+        },
+        callbacks
+      );
+    });
+  };
+
   const handleSendMessageRef = useRef(handleSendMessage);
+  const handleStartPersonaReviewRef = useRef(handleStartPersonaReview);
   useEffect(() => {
     handleSendMessageRef.current = handleSendMessage;
+    handleStartPersonaReviewRef.current = handleStartPersonaReview;
   });
 
-  // Auto-send the server-provided initial review prompt once when switching into a fresh persona.
+  // Auto-trigger server-initiated resume review once when switching into a fresh persona.
   useEffect(() => {
     if (!autoPrompt || !autoPrompt.text.trim()) {
       return;
@@ -575,6 +614,10 @@ export function useChatStream(
       return;
     }
     triggeredAutoPromptKeyRef.current = autoPrompt.key;
+    if (autoPrompt.personaId) {
+      void handleStartPersonaReviewRef.current(autoPrompt.personaId, autoPrompt.text);
+      return;
+    }
     void handleSendMessageRef.current(autoPrompt.text);
   }, [autoPrompt, isStreaming, messages.length]);
 

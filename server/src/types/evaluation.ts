@@ -171,16 +171,20 @@ export interface LoggedContextSnapshot {
 export interface EvaluationLlmTurnLog {
   /** Record type discriminator. */
   recordType: 'llm_turn';
-  /** Session and request identifiers correlating turns and personas. */
+  /** Session and request identifiers correlating turns, sessions, and personas. */
   sessionIdentifiers: {
     /** Unique trace ID for this turn. */
     traceId: string;
     /** ISO-8601 timestamp when the turn completed or failed. */
     timestamp: string;
+    /** Server startup date folder key (`YYYY-MM-DD`). */
+    serverStartDate: string;
+    /** Session identifier grouping related turns. */
+    sessionId: string;
     /** Active profile mode (`user` or `persona`). */
     profileMode: 'user' | 'persona';
-    /** Persona identifier when in persona mode. */
-    personaId?: string;
+    /** Persona identifier (`'user'` for personal profile, or persona ID). */
+    personaId: string;
     /** Active job application ID when provided. */
     applicationId?: string;
     /** Turn index within the active conversation. */
@@ -197,6 +201,8 @@ export interface EvaluationLlmTurnLog {
     /** Attachment metadata summaries without raw base64 bytes. */
     attachments: LoggedAttachmentSummary[];
   };
+  /** Token spend recorded for this LLM turn. */
+  tokenUsage?: TokenUsageSummary;
   /** Snapshot of the live resume and workspace context attached to this turn. */
   contextSnapshot: LoggedContextSnapshot;
   /** Model priority-chain routing and timing telemetry. */
@@ -212,7 +218,7 @@ export interface EvaluationLlmTurnLog {
     /** Milliseconds until the first text chunk arrived, when applicable. */
     firstTokenMs?: number;
   };
-  /** Raw conversational and structured tool outputs from the LLM. */
+  /** Raw conversational and structured tool outputs from the LLM including status and error. */
   rawOutputs: {
     /** Complete streamed assistant text reply. */
     assistantText: string;
@@ -222,11 +228,9 @@ export interface EvaluationLlmTurnLog {
     gapReport?: GapReportEvent;
     /** Emitted confirmable edit suggestions. */
     suggestions: ResumeEditSuggestionEvent[];
-    /** Token spend recorded for the turn. */
-    tokenUsage?: TokenUsageSummary;
     /** Completion outcome (`completed`, `aborted`, or `error`). */
     status: 'completed' | 'aborted' | 'error';
-    /** Error message if the turn failed. */
+    /** Error message if the turn failed or was aborted. */
     error?: string;
   };
 }
@@ -237,6 +241,8 @@ export interface EvaluationLlmTurnLog {
 export interface EvaluationUserInteractionInput {
   /** Active profile mode (`user` or `persona`). */
   profileMode: 'user' | 'persona';
+  /** Client session identifier grouping related interactions. */
+  sessionId?: string;
   /** Persona identifier when in persona mode. */
   personaId?: string;
   /** Active job application ID if applicable. */
@@ -263,10 +269,14 @@ export interface EvaluationUserInteractionLog {
     traceId: string;
     /** ISO-8601 timestamp when the event was recorded. */
     timestamp: string;
+    /** Server startup date folder key (`YYYY-MM-DD`). */
+    serverStartDate: string;
+    /** Session identifier grouping related interactions. */
+    sessionId: string;
     /** Active profile mode (`user` or `persona`). */
     profileMode: 'user' | 'persona';
-    /** Persona identifier when in persona mode. */
-    personaId?: string;
+    /** Persona identifier (`'user'` for personal profile, or persona ID). */
+    personaId: string;
     /** Active job application ID if applicable. */
     applicationId?: string;
   };
@@ -287,6 +297,22 @@ export interface EvaluationUserInteractionLog {
  * Union of all structured JSON log entries written by `EvaluationLogService`.
  */
 export type EvaluationLogRecord = EvaluationLlmTurnLog | EvaluationUserInteractionLog;
+
+/**
+ * Plain `.json` file structure stored per `<serverStartDate>/<sessionId>/<personaId>/log.json`.
+ */
+export interface EvaluationSessionJsonFile {
+  /** Date of server start (`YYYY-MM-DD`). */
+  serverStartDate: string;
+  /** Exact ISO-8601 timestamp when the server instance started. */
+  serverStartedAt: string;
+  /** Session identifier for this log file. */
+  sessionId: string;
+  /** Persona identifier (`'user'` or persona ID). */
+  personaId: string;
+  /** Chronological array of logged LLM turns and user interactions. */
+  entries: EvaluationLogRecord[];
+}
 
 /**
  * Helper provider ID type re-export for convenience in evaluation modules.

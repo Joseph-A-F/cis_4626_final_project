@@ -93,7 +93,7 @@ export class EvaluationService extends BaseService implements IEvaluationService
   } {
     return {
       logs: this.logService.readRecentLogs(limit),
-      logFilePath: this.logService.getLogFilePath(),
+      logFilePath: this.logService.getLogRootDir(),
     };
   }
 }
