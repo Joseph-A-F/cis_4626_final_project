@@ -90,9 +90,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     models,
     modelsLoading,
     modelsError,
+    tokenUsage,
+    contextSnapshot,
     inputLoadingLabel,
     handleSendMessage,
     handleRefreshModels,
+    handleResetTokenUsage,
     handleDismissNotice,
     handleDismissStreamError,
     handleClearNotices,
@@ -159,6 +162,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   };
 
   const hasErrorOrFailover = failoverNotices.length > 0 || streamError !== null;
+  let totalTokensSpent = 0;
+  for (const entry of tokenUsage) {
+    totalTokensSpent += entry.totalTokens;
+  }
 
   let containerHeight: string | undefined;
   let marginTop = '1.5rem';
@@ -193,6 +200,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         onToggleFailoverPanel={handleToggleFailoverPanel}
         onDeleteMockTemp={() => void handleDeleteMockTemp()}
         onClearChat={handleClearChatWithPanels}
+        totalTokensSpent={totalTokensSpent}
       />
 
       {showFailoverPanel && hasErrorOrFailover && (
@@ -212,6 +220,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           isLoading={modelsLoading}
           error={modelsError}
           onRefresh={() => void handleRefreshModels()}
+          tokenUsage={tokenUsage}
+          contextSnapshot={contextSnapshot}
+          onResetTokenUsage={handleResetTokenUsage}
         />
       )}
 

@@ -22,6 +22,7 @@ import {
   ModelConfigStatus,
   ProviderMetadata,
   StreamStatusNotice,
+  TokenUsageSummary,
 } from '../types/chat';
 import {
   GapReportSummary,
@@ -48,6 +49,7 @@ export interface ChatServiceCallbacks {
   onFailover?: (event: FailoverNotice) => void;
   onGapReport?: (report: GapReportSummary) => void;
   onSuggestion?: (suggestion: ResumeEditSuggestion) => void;
+  onUsage?: (usage: TokenUsageSummary) => void;
   onDone?: () => void;
   onError?: (error: string) => void;
 }
@@ -164,14 +166,36 @@ export class ChatService {
   }
 
   /**
+   * Fetches the curated LLM priority chain, configuration statuses, and server token usage.
+   */
+  public async getModelDiagnostics(): Promise<{
+    models: ModelConfigStatus[];
+    tokenUsage: TokenUsageSummary[];
+  }> {
+    const result = await this.apiClient.get<{
+      models?: ModelConfigStatus[];
+      tokenUsage?: TokenUsageSummary[];
+    }>('/api/chat/models');
+
+    let models: ModelConfigStatus[] = [];
+    if (result.models) {
+      models = result.models;
+    }
+
+    let tokenUsage: TokenUsageSummary[] = [];
+    if (result.tokenUsage) {
+      tokenUsage = result.tokenUsage;
+    }
+
+    return { models, tokenUsage };
+  }
+
+  /**
    * Fetches the curated LLM priority chain and configuration status for each model from the backend.
    */
   public async getAvailableModels(): Promise<ModelConfigStatus[]> {
-    const result = await this.apiClient.get<{ models?: ModelConfigStatus[] }>('/api/chat/models');
-    if (result.models) {
-      return result.models;
-    }
-    return [];
+    const diagnostics = await this.getModelDiagnostics();
+    return diagnostics.models;
   }
 
   /**
@@ -259,6 +283,11 @@ export class ChatService {
         case 'suggestion':
           if (callbacks.onSuggestion) {
             callbacks.onSuggestion(parsed as unknown as ResumeEditSuggestion);
+          }
+          break;
+        case 'usage':
+          if (callbacks.onUsage) {
+            callbacks.onUsage(parsed as unknown as TokenUsageSummary);
           }
           break;
         case 'done':

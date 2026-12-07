@@ -78,6 +78,50 @@ export interface StreamStatusNotice {
 }
 
 /**
+ * Token spend metrics tracked for a single completion or aggregated per model.
+ */
+export interface TokenUsageSummary {
+  /** Canonical provider identifier (e.g., `gemini`, `anthropic`, `openai`, `ollama`, `mock`). */
+  providerId: string;
+  /** Human-readable provider brand name. */
+  brandName: string;
+  /** Specific model identifier that processed the request. */
+  model: string;
+  /** Prompt/input tokens consumed. */
+  inputTokens: number;
+  /** Completion/output tokens generated. */
+  outputTokens: number;
+  /** Combined input and output tokens spent. */
+  totalTokens: number;
+  /** Number of requests counted toward this record. */
+  requestCount: number;
+  /** Whether counts came from upstream provider metadata or character-based estimation. */
+  source: 'provider_usage' | 'estimated';
+  /** ISO-8601 timestamp of the latest recorded completion. */
+  updatedAt: string;
+}
+
+/**
+ * Snapshot of the live LangChain prompt and workspace context sent with chat turns.
+ */
+export interface LlmContextSnapshot {
+  /** Active system prompt template mode. */
+  promptMode: 'resume_review' | 'general_chat';
+  /** Target company name in the active workspace, when provided. */
+  company?: string;
+  /** Target role title in the active workspace, when provided. */
+  roleTitle?: string;
+  /** Number of configured tailored resume sections serialized into context. */
+  sectionCount: number;
+  /** Number of open `[GAP]` placeholders in the tailored resume. */
+  openGapCount: number;
+  /** Character length of saved job posting text in context. */
+  jobPostingChars: number;
+  /** Total conversation turns currently in session history. */
+  messageCount: number;
+}
+
+/**
  * Single message item rendered inside the chat message list.
  */
 export interface ChatMessage {
@@ -94,4 +138,6 @@ export interface ChatMessage {
   suggestionCount?: number;
   /** Count of skill gaps flagged during this assistant turn. */
   gapCount?: number;
+  /** Token usage recorded for this assistant turn when completed. */
+  tokenUsage?: TokenUsageSummary;
 }

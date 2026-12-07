@@ -50,7 +50,11 @@ export class ChatController extends BaseController {
     if (!models) {
       models = [];
     }
-    return this.sendSuccess(res, { models });
+    let tokenUsage = this.chatService.getTokenUsageSummaries?.();
+    if (!tokenUsage) {
+      tokenUsage = [];
+    }
+    return this.sendSuccess(res, { models, tokenUsage });
   }
 
   /**
@@ -104,6 +108,9 @@ export class ChatController extends BaseController {
           },
           onSuggestion: (suggestion) => {
             sendEvent('suggestion', suggestion);
+          },
+          onUsage: (usage) => {
+            sendEvent('usage', usage);
           },
         },
         abortController.signal,

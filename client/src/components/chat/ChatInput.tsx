@@ -334,6 +334,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   const trimmedText = text.trim();
   const isSubmitDisabled = disabled || (!trimmedText && attachments.length === 0);
+  const estimatedInputTokens = Math.ceil(text.length / 4);
   let attachCursor = 'pointer';
   if (disabled) {
     attachCursor = 'not-allowed';
@@ -479,6 +480,19 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           {renderSubmitButtonContent(disabled, loadingLabel)}
         </button>
       </div>
+
+      {text.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            fontSize: '0.72rem',
+            color: '#6b7280',
+          }}
+        >
+          {text.length} chars · ~{estimatedInputTokens} est. tokens
+        </div>
+      )}
     </form>
   );
 };

@@ -30,6 +30,8 @@ export interface ChatHeaderProps {
   onToggleFailoverPanel: () => void;
   onDeleteMockTemp: () => void;
   onClearChat: () => void;
+  /** Optional cumulative tokens spent across all models in the session. */
+  totalTokensSpent?: number;
 }
 
 /**
@@ -138,12 +140,17 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onToggleFailoverPanel,
   onDeleteMockTemp,
   onClearChat,
+  totalTokensSpent = 0,
 }) => {
   const configuredCount = countConfiguredModels(models);
   const hasNotices = failoverNotices.length > 0 || streamError !== null;
   let chevron = '▾';
   if (showFailoverPanel) {
     chevron = '▴';
+  }
+  let modelsButtonLabel = `🤖 Models (${configuredCount}/${models.length})`;
+  if (totalTokensSpent > 0) {
+    modelsButtonLabel = `🤖 Models (${configuredCount}/${models.length}) · ${totalTokensSpent.toLocaleString()} tok`;
   }
 
   return (
@@ -209,10 +216,10 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
 
         <button
           onClick={onToggleModelsPanel}
-          title="Inspect backend LLM priority chain and configuration status"
+          title="Inspect backend LLM priority chain, context state, and token spend"
           style={getModelsButtonStyle(showModelsPanel)}
         >
-          🤖 Models ({configuredCount}/{models.length})
+          {modelsButtonLabel}
         </button>
 
         <button

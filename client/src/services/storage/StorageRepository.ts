@@ -17,6 +17,7 @@ import {
   JobApplicationRecord,
   ResumeDocument,
 } from '../../types/resume';
+import { TokenUsageSummary } from '../../types/chat';
 import { ResumePatchApplier } from '../resume/ResumePatchApplier';
 
 /**
@@ -593,5 +594,91 @@ export class JobApplicationStore {
       return item.id !== id;
     });
     this.repository.save(filtered);
+  }
+}
+
+/**
+ * Store managing cumulative per-model token spend persisted in browser `localStorage`.
+ */
+export class TokenUsageStore {
+  private static readonly STORAGE_KEY = 'cis4626.token_usage';
+  private static readonly SCHEMA_VERSION = 1;
+  private readonly repository: StorageRepository<TokenUsageSummary[]>;
+
+  /**
+   * Initializes the token usage store with an optional custom storage backend.
+   */
+  constructor(storage: StorageLike = resolveDefaultStorage()) {
+    this.repository = new StorageRepository<TokenUsageSummary[]>(
+      TokenUsageStore.STORAGE_KEY,
+      TokenUsageStore.SCHEMA_VERSION,
+      () => [],
+      storage
+    );
+  }
+
+  /**
+   * Loads all persisted per-model token usage records.
+   */
+  public load(): TokenUsageSummary[] {
+    return this.repository.load();
+  }
+
+  /**
+   * Accumulates a single request's token usage into the matching `<providerId>:<model>` record.
+   */
+  public recordTurn(turnUsage: TokenUsageSummary): TokenUsageSummary[] {
+    const current = this.repository.load();
+    const key = `${turnUsage.providerId}:${turnUsage.model}`;
+    let found = false;
+
+    const updated = current.map((item) => {
+      const itemKey = `${item.providerId}:${item.model}`;
+      if (itemKey !== key) {
+        return item;
+      }
+
+      found = true;
+      let resolvedSource = item.source;
+      if (turnUsage.source === 'provider_usage') {
+        resolvedSource = 'provider_usage';
+      }
+
+      return {
+        ...item,
+        inputTokens: item.inputTokens + turnUsage.inputTokens,
+        outputTokens: item.outputTokens + turnUsage.outputTokens,
+        totalTokens: item.totalTokens + turnUsage.totalTokens,
+        requestCount: item.requestCount + turnUsage.requestCount,
+        source: resolvedSource,
+        updatedAt: turnUsage.updatedAt,
+      };
+    });
+
+    if (!found) {
+      updated.push({ ...turnUsage });
+    }
+
+    this.repository.save(updated);
+    return updated;
+  }
+
+  /**
+   * Computes total tokens spent across all tracked models.
+   */
+  public getTotalTokens(): number {
+    const records = this.repository.load();
+    let total = 0;
+    for (const record of records) {
+      total += record.totalTokens;
+    }
+    return total;
+  }
+
+  /**
+   * Clears all persisted per-model token usage records.
+   */
+  public clear(): void {
+    this.repository.clear();
   }
 }

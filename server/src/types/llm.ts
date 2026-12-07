@@ -207,6 +207,35 @@ export interface StreamStatusEvent {
 }
 
 /**
+ * Origin of reported token counts for an LLM completion.
+ */
+export type TokenUsageSource = 'provider_usage' | 'estimated';
+
+/**
+ * Token spend metrics tracked for a single LLM request or aggregated per model.
+ */
+export interface TokenUsageSummary {
+  /** Canonical provider identifier (e.g., `gemini`, `anthropic`, `openai`, `ollama`, `mock`). */
+  providerId: CanonicalProviderId;
+  /** Human-readable provider brand name. */
+  brandName: string;
+  /** Specific model identifier that processed the request. */
+  model: string;
+  /** Number of prompt/input tokens consumed. */
+  inputTokens: number;
+  /** Number of completion/output tokens generated. */
+  outputTokens: number;
+  /** Combined input and output tokens spent. */
+  totalTokens: number;
+  /** Number of requests represented by this summary (`1` for a single-turn SSE event). */
+  requestCount: number;
+  /** Whether counts came from upstream provider metadata or character-based estimation. */
+  source: TokenUsageSource;
+  /** ISO-8601 timestamp of the latest recorded completion. */
+  updatedAt: string;
+}
+
+/**
  * Callback hooks invoked during a streaming LLM execution.
  */
 export interface StreamExecutionCallbacks {
@@ -216,6 +245,7 @@ export interface StreamExecutionCallbacks {
   onFailover?: (event: FailoverEvent) => void;
   onSuggestion?: (suggestion: ResumeEditSuggestionEvent) => void;
   onGapReport?: (report: GapReportEvent) => void;
+  onUsage?: (usage: TokenUsageSummary) => void;
 }
 
 /**
@@ -233,6 +263,8 @@ export interface StreamExecutionResult {
   content: string;
   provider: ProviderMetadata;
   failoverHistory: FailoverEvent[];
+  /** Token usage metrics recorded for this completion. */
+  usage?: TokenUsageSummary;
 }
 
 /**

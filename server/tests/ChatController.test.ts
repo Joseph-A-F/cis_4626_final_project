@@ -22,6 +22,7 @@ import {
   ModelConfigStatus,
   StreamExecutionCallbacks,
   StreamExecutionResult,
+  TokenUsageSummary,
 } from '../src/services/LlmService.js';
 
 class StubChatService implements IChatService {
@@ -94,6 +95,19 @@ class StubChatService implements IChatService {
       createdAt: timestamp,
     });
 
+    const usageSummary: TokenUsageSummary = {
+      providerId: 'gemini',
+      brandName: 'Google Gemini',
+      model: 'gemini-2.5-flash',
+      inputTokens: 110,
+      outputTokens: 35,
+      totalTokens: 145,
+      requestCount: 1,
+      source: 'provider_usage',
+      updatedAt: timestamp,
+    };
+    callbacks.onUsage?.(usageSummary);
+
     return {
       content: 'Hello world',
       provider: {
@@ -103,7 +117,24 @@ class StubChatService implements IChatService {
         model: 'gemini-2.5-flash',
       },
       failoverHistory,
+      usage: usageSummary,
     };
+  }
+
+  public getTokenUsageSummaries(): TokenUsageSummary[] {
+    return [
+      {
+        providerId: 'gemini',
+        brandName: 'Google Gemini',
+        model: 'gemini-2.5-flash',
+        inputTokens: 110,
+        outputTokens: 35,
+        totalTokens: 145,
+        requestCount: 1,
+        source: 'provider_usage',
+        updatedAt: '2026-12-06T00:00:00.000Z',
+      },
+    ];
   }
 
   public cleanupMockRuntime(): void {
@@ -181,6 +212,8 @@ describe('ChatController Integration Tests', () => {
     expect(raw).toContain('Kubernetes');
     expect(raw).toContain('event: suggestion');
     expect(raw).toContain('New tailored bullet');
+    expect(raw).toContain('event: usage');
+    expect(raw).toContain('"totalTokens":145');
     expect(raw).toContain('event: done');
   });
 
@@ -201,6 +234,8 @@ describe('ChatController Integration Tests', () => {
     expect(response.body.success).toBe(true);
     expect(response.body.data.models).toHaveLength(1);
     expect(response.body.data.models[0].issueCode).toBe('MISSING_API_KEY');
+    expect(response.body.data.tokenUsage).toHaveLength(1);
+    expect(response.body.data.tokenUsage[0].totalTokens).toBe(145);
   });
 
   it('POST /api/chat/stream should accept payloads over 15 MB without PayloadTooLargeError', async () => {

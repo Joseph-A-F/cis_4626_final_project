@@ -17,6 +17,7 @@ import {
   InMemoryStorage,
   JobApplicationStore,
   MasterResumeStore,
+  TokenUsageStore,
   formatTimeSinceApplied,
 } from '../src/services/storage/StorageRepository';
 
@@ -90,5 +91,43 @@ describe('StorageRepository & Stores', () => {
 
     const threeDaysAgo = new Date(baseMs - 3 * 24 * 60 * 60 * 1000).toISOString();
     expect(formatTimeSinceApplied(threeDaysAgo, baseMs)).toBe('3 days ago');
+  });
+
+  it('should persist and aggregate per-model token spend in TokenUsageStore', () => {
+    const tokenStore = new TokenUsageStore(storage);
+    expect(tokenStore.load()).toHaveLength(0);
+    expect(tokenStore.getTotalTokens()).toBe(0);
+
+    tokenStore.recordTurn({
+      providerId: 'gemini',
+      brandName: 'Google Gemini',
+      model: 'gemini-2.5-flash',
+      inputTokens: 120,
+      outputTokens: 60,
+      totalTokens: 180,
+      requestCount: 1,
+      source: 'provider_usage',
+      updatedAt: '2026-12-06T00:00:00.000Z',
+    });
+    tokenStore.recordTurn({
+      providerId: 'gemini',
+      brandName: 'Google Gemini',
+      model: 'gemini-2.5-flash',
+      inputTokens: 30,
+      outputTokens: 20,
+      totalTokens: 50,
+      requestCount: 1,
+      source: 'provider_usage',
+      updatedAt: '2026-12-06T00:01:00.000Z',
+    });
+
+    const records = tokenStore.load();
+    expect(records).toHaveLength(1);
+    expect(records[0].totalTokens).toBe(230);
+    expect(records[0].requestCount).toBe(2);
+    expect(tokenStore.getTotalTokens()).toBe(230);
+
+    tokenStore.clear();
+    expect(tokenStore.getTotalTokens()).toBe(0);
   });
 });

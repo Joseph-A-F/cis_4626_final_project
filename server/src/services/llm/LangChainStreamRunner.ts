@@ -35,6 +35,7 @@ import {
   StreamStatusEvent,
 } from '../../types/llm.js';
 import { ParsedToolInvocation } from './ResumeToolRegistry.js';
+import { RawModelTokenUsage } from './TokenUsageTracker.js';
 
 /**
  * Configuration options for `LangChainStreamRunner`.
@@ -64,6 +65,8 @@ export interface StreamModelToolOptions {
   tools?: DynamicStructuredTool[];
   /** Callback invoked with completed tool calls accumulated during streaming. */
   onToolCalls?: (invocations: ParsedToolInvocation[]) => void;
+  /** Callback invoked with provider-reported `usage_metadata` counts when emitted by the stream. */
+  onUsage?: (usage: RawModelTokenUsage) => void;
 }
 
 /**
@@ -197,7 +200,8 @@ export class LangChainStreamRunner {
         attemptController,
         progress,
         onChunk,
-        toolOptions?.onToolCalls
+        toolOptions?.onToolCalls,
+        toolOptions?.onUsage
       );
     } finally {
       if (waitTimer) {
@@ -231,14 +235,19 @@ export class LangChainStreamRunner {
     attemptController: AbortController,
     progress: StreamProgressState,
     onChunk: (chunk: string) => void,
-    onToolCalls?: (invocations: ParsedToolInvocation[]) => void
+    onToolCalls?: (invocations: ParsedToolInvocation[]) => void,
+    onUsage?: (usage: RawModelTokenUsage) => void
   ): Promise<string> {
     const iterator = stream[Symbol.asyncIterator]();
     let accumulatedText = '';
     const toolMap = new Map<string, AccumulatedToolEntry>();
     const idToKey = new Map<string, string>();
+    const usageTotals: RawModelTokenUsage = {
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+    };
 
-    
     try {
       while (true) {
         const nextResult = await this.raceWithTimeoutAndAbort(
@@ -259,6 +268,7 @@ export class LangChainStreamRunner {
 
         progress.lastActivityAt = Date.now();
         this.collectToolChunks(nextResult.value, toolMap, idToKey);
+        this.collectChunkUsage(nextResult.value, usageTotals);
         const text = this.extractChunkText(nextResult.value);
         if (text) {
           progress.hasReceivedText = true;
@@ -281,7 +291,43 @@ export class LangChainStreamRunner {
       }
     }
 
+    if (onUsage && (usageTotals.inputTokens > 0 || usageTotals.outputTokens > 0 || usageTotals.totalTokens > 0)) {
+      onUsage(usageTotals);
+    }
+
     return accumulatedText;
+  }
+
+  /**
+   * Collects normalized `usage_metadata` token counts from streamed `AIMessageChunk` payloads.
+   */
+  private collectChunkUsage(chunk: unknown, totals: RawModelTokenUsage): void {
+    if (!chunk || typeof chunk !== 'object') {
+      return;
+    }
+
+    const record = chunk as {
+      usage_metadata?: {
+        input_tokens?: unknown;
+        output_tokens?: unknown;
+        total_tokens?: unknown;
+      };
+    };
+
+    const meta = record.usage_metadata;
+    if (!meta || typeof meta !== 'object') {
+      return;
+    }
+
+    if (typeof meta.input_tokens === 'number' && meta.input_tokens > totals.inputTokens) {
+      totals.inputTokens = meta.input_tokens;
+    }
+    if (typeof meta.output_tokens === 'number' && meta.output_tokens > totals.outputTokens) {
+      totals.outputTokens = meta.output_tokens;
+    }
+    if (typeof meta.total_tokens === 'number' && meta.total_tokens > totals.totalTokens) {
+      totals.totalTokens = meta.total_tokens;
+    }
   }
 
   /**

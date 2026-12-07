@@ -40,12 +40,15 @@ import {
   StreamExecutionResult,
   StreamStatusEvent,
   StreamStatusPhase,
+  TokenUsageSource,
+  TokenUsageSummary,
 } from '../types/llm.js';
 import { ProviderChainRegistry } from './llm/ProviderChainRegistry.js';
 import { LlmDiagnostics } from './llm/LlmDiagnostics.js';
 import { LangChainStreamRunner, StreamModelToolOptions } from './llm/LangChainStreamRunner.js';
 import { MockLlmRunner } from './llm/MockLlmRunner.js';
 import { ResumeToolRegistry } from './llm/ResumeToolRegistry.js';
+import { RawModelTokenUsage, TokenUsageTracker } from './llm/TokenUsageTracker.js';
 
 export type {
   CanonicalProviderId,
@@ -68,6 +71,8 @@ export type {
   StreamExecutionResult,
   StreamStatusEvent,
   StreamStatusPhase,
+  TokenUsageSource,
+  TokenUsageSummary,
 };
 
 /**
@@ -83,6 +88,7 @@ export class LlmService extends BaseService {
   private readonly streamRunner: LangChainStreamRunner;
   private readonly mockRunner: MockLlmRunner;
   private readonly toolRegistry: ResumeToolRegistry;
+  private readonly tokenTracker: TokenUsageTracker;
 
   /**
    * Initializes the LLM service with runtime configuration and an ordered model priority chain.
@@ -134,6 +140,14 @@ export class LlmService extends BaseService {
     });
     this.toolRegistry = new ResumeToolRegistry();
     this.mockRunner = new MockLlmRunner(config.mockTempDir, mockDelayMs, this.toolRegistry);
+    this.tokenTracker = new TokenUsageTracker();
+  }
+
+  /**
+   * Returns cumulative token spend summaries recorded across all invoked models.
+   */
+  public getTokenUsageSummaries(): TokenUsageSummary[] {
+    return this.tokenTracker.getUsageByModel();
   }
 
   /**
@@ -204,7 +218,7 @@ export class LlmService extends BaseService {
       };
 
       try {
-        const resultText = await this.attemptEntryExecution(
+        const execution = await this.attemptEntryExecution(
           entry,
           metadata,
           messages,
@@ -214,9 +228,10 @@ export class LlmService extends BaseService {
         );
 
         return {
-          content: resultText,
+          content: execution.content,
           provider: metadata,
           failoverHistory,
+          usage: execution.usage,
         };
       } catch (err: unknown) {
         if (abortSignal && abortSignal.aborted) {
@@ -254,7 +269,7 @@ export class LlmService extends BaseService {
     callbacks: StreamExecutionCallbacks,
     abortSignal?: AbortSignal,
     resumeContext?: ResumeContextPayload
-  ): Promise<string> {
+  ): Promise<{ content: string; usage: TokenUsageSummary }> {
     this.logAttemptStart(entry);
     this.emitConnectingStatus(entry, callbacks.onStatus);
 
@@ -271,6 +286,7 @@ export class LlmService extends BaseService {
       }
     };
 
+    let rawUsage: RawModelTokenUsage | null = null;
     let resultText: string;
     if (entry.providerId === 'mock') {
       resultText = await this.mockRunner.streamResponse(
@@ -280,13 +296,15 @@ export class LlmService extends BaseService {
         callbacks
       );
     } else {
-      let toolOptions: StreamModelToolOptions | undefined;
+      const toolOptions: StreamModelToolOptions = {
+        onUsage: (usage) => {
+          rawUsage = usage;
+        },
+      };
       if (resumeContext) {
-        toolOptions = {
-          tools: this.toolRegistry.getTools(),
-          onToolCalls: (invocations) => {
-            this.toolRegistry.dispatchToolInvocations(invocations, callbacks);
-          },
+        toolOptions.tools = this.toolRegistry.getTools();
+        toolOptions.onToolCalls = (invocations) => {
+          this.toolRegistry.dispatchToolInvocations(invocations, callbacks);
         };
       }
 
@@ -304,11 +322,52 @@ export class LlmService extends BaseService {
       callbacks.onMeta(metadata);
     }
 
+    const usageSummary = this.recordEntryTokenUsage(entry, messages, resultText, rawUsage);
+    if (callbacks.onUsage) {
+      callbacks.onUsage(usageSummary);
+    }
+
     console.log(
-      `[LlmService] Successfully generated response using [${entry.brandName}] (${entry.model}).`
+      `[LlmService] Successfully generated response using [${entry.brandName}] (${entry.model}) — ` +
+        `${usageSummary.totalTokens} tokens (${usageSummary.source}).`
     );
 
-    return resultText;
+    return {
+      content: resultText,
+      usage: usageSummary,
+    };
+  }
+
+  /**
+   * Records provider-reported or character-estimated token usage for a completed model execution.
+   */
+  private recordEntryTokenUsage(
+    entry: ModelChainEntry,
+    messages: ChatInputMessage[],
+    resultText: string,
+    rawUsage: RawModelTokenUsage | null
+  ): TokenUsageSummary {
+    if (rawUsage && (rawUsage.inputTokens > 0 || rawUsage.outputTokens > 0 || rawUsage.totalTokens > 0)) {
+      let inputTokens = rawUsage.inputTokens;
+      if (inputTokens <= 0) {
+        inputTokens = this.tokenTracker.estimateMessagesTokens(messages);
+      }
+      let outputTokens = rawUsage.outputTokens;
+      if (outputTokens <= 0) {
+        outputTokens = this.tokenTracker.estimateTokens(resultText);
+      }
+      return this.tokenTracker.recordUsage(
+        entry,
+        inputTokens,
+        outputTokens,
+        'provider_usage',
+        rawUsage.totalTokens
+      );
+    }
+
+    const estimatedInput = this.tokenTracker.estimateMessagesTokens(messages);
+    const estimatedOutput = this.tokenTracker.estimateTokens(resultText);
+    return this.tokenTracker.recordUsage(entry, estimatedInput, estimatedOutput, 'estimated');
   }
 
   /**

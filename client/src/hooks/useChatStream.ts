@@ -13,15 +13,18 @@
  * 3. Dispatches `suggestion` and `gap_report` events to workspace callbacks and persists conversation turns.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChatService, OutboundChatMessage } from '../services/ChatService';
+import { TokenUsageStore } from '../services/storage/StorageRepository';
 import { getProviderTheme } from '../theme/providerThemes';
 import {
   ChatAttachment,
   ChatMessage,
   FailoverNotice,
+  LlmContextSnapshot,
   ModelConfigStatus,
   ProviderMetadata,
+  TokenUsageSummary,
 } from '../types/chat';
 import {
   GapReportSummary,
@@ -116,14 +119,54 @@ export interface UseChatStreamResult {
   models: ModelConfigStatus[];
   modelsLoading: boolean;
   modelsError: string | null;
+  tokenUsage: TokenUsageSummary[];
+  contextSnapshot: LlmContextSnapshot;
   inputLoadingLabel: string;
   handleSendMessage: (userText: string, attachments?: ChatAttachment[]) => Promise<void>;
   handleRefreshModels: () => Promise<void>;
+  handleResetTokenUsage: () => void;
   handleDismissNotice: (index: number) => void;
   handleDismissStreamError: () => void;
   handleClearNotices: () => void;
   handleClearChat: () => void;
   handleDeleteMockTemp: () => Promise<void>;
+}
+
+function buildContextSnapshot(
+  messages: ChatMessage[],
+  resumeContext?: ResumeContextPayload
+): LlmContextSnapshot {
+  if (!resumeContext) {
+    return {
+      promptMode: 'general_chat',
+      sectionCount: 0,
+      openGapCount: 0,
+      jobPostingChars: 0,
+      messageCount: messages.length,
+    };
+  }
+
+  let openGapCount = 0;
+  if (Array.isArray(resumeContext.tailoredResume.gaps)) {
+    openGapCount = resumeContext.tailoredResume.gaps.filter((gap) => {
+      return gap.status === 'open';
+    }).length;
+  }
+
+  let sectionCount = 0;
+  if (Array.isArray(resumeContext.tailoredResume.sections)) {
+    sectionCount = resumeContext.tailoredResume.sections.length;
+  }
+
+  return {
+    promptMode: 'resume_review',
+    company: resumeContext.company,
+    roleTitle: resumeContext.roleTitle,
+    sectionCount,
+    openGapCount,
+    jobPostingChars: resumeContext.jobPostingText.length,
+    messageCount: messages.length,
+  };
 }
 
 /**
@@ -141,6 +184,8 @@ export function useChatStream(
     onGapReportReceived,
   } = options;
 
+  const tokenUsageStore = useMemo(() => new TokenUsageStore(), []);
+
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages || []);
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [currentProvider, setCurrentProvider] = useState<ProviderMetadata | null>(null);
@@ -150,6 +195,9 @@ export function useChatStream(
   const [models, setModels] = useState<ModelConfigStatus[]>([]);
   const [modelsLoading, setModelsLoading] = useState<boolean>(true);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [tokenUsage, setTokenUsage] = useState<TokenUsageSummary[]>(() => {
+    return tokenUsageStore.load();
+  });
 
   const onMessagesChangeRef = useRef(onMessagesChange);
   const onSuggestionReceivedRef = useRef(onSuggestionReceived);
@@ -382,6 +430,15 @@ export function useChatStream(
               });
             });
           },
+          onUsage: (usage) => {
+            const updatedUsage = tokenUsageStore.recordTurn(usage);
+            setTokenUsage(updatedUsage);
+            setMessages((prev) => {
+              return updateMessageById(prev, assistantPlaceholderId, (msg) => {
+                return { ...msg, tokenUsage: usage };
+              });
+            });
+          },
           onDone: () => {
             streamClosedCleanly = true;
             markShouldPersist();
@@ -529,7 +586,15 @@ export function useChatStream(
     }
   };
 
+  const handleResetTokenUsage = useCallback(() => {
+    tokenUsageStore.clear();
+    setTokenUsage([]);
+  }, [tokenUsageStore]);
+
   const inputLoadingLabel = computeInputLoadingLabel(isStreaming, messages);
+  const contextSnapshot = useMemo(() => {
+    return buildContextSnapshot(messages, resumeContext);
+  }, [messages, resumeContext]);
 
   return {
     messages,
@@ -541,9 +606,12 @@ export function useChatStream(
     models,
     modelsLoading,
     modelsError,
+    tokenUsage,
+    contextSnapshot,
     inputLoadingLabel,
     handleSendMessage,
     handleRefreshModels,
+    handleResetTokenUsage,
     handleDismissNotice,
     handleDismissStreamError,
     handleClearNotices,

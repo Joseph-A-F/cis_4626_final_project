@@ -15,7 +15,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ChatService } from '../src/services/ChatService';
 import { ConfigService } from '../src/core/ConfigService';
-import { FailoverNotice, ProviderMetadata, StreamStatusNotice } from '../src/types/chat';
+import {
+  FailoverNotice,
+  ProviderMetadata,
+  StreamStatusNotice,
+  TokenUsageSummary,
+} from '../src/types/chat';
 import { GapReportSummary, ResumeEditSuggestion } from '../src/types/resume';
 import { createDefaultMasterResume } from '../src/services/storage/StorageRepository';
 
@@ -216,5 +221,56 @@ describe('ChatService Client Unit Tests', () => {
     await expect(
       chatService.streamMessage([{ role: 'user', content: 'Upload large PDF' }])
     ).rejects.toThrow('HTTP 413: Uploaded request payload exceeds the 50 MB server limit.');
+  });
+
+  it('should parse usage SSE events and fetch model diagnostics with tokenUsage', async () => {
+    const ssePayload = [
+      'event: usage\ndata: {"providerId":"gemini","brandName":"Google Gemini","model":"gemini-2.5-flash","inputTokens":150,"outputTokens":40,"totalTokens":190,"requestCount":1,"source":"provider_usage","updatedAt":"2026-12-06T00:00:00.000Z"}\n\n',
+      'event: done\ndata: {"status":"completed"}\n\n',
+    ].join('');
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(ssePayload));
+        controller.close();
+      },
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    );
+
+    const usages: TokenUsageSummary[] = [];
+    await chatService.streamMessage([{ role: 'user', content: 'Check usage' }], {
+      onUsage: (u) => usages.push(u),
+    });
+
+    expect(usages).toHaveLength(1);
+    expect(usages[0].totalTokens).toBe(190);
+    expect(usages[0].model).toBe('gemini-2.5-flash');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            models: [],
+            tokenUsage: usages,
+          },
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      )
+    );
+
+    const diagnostics = await chatService.getModelDiagnostics();
+    expect(diagnostics.tokenUsage).toHaveLength(1);
+    expect(diagnostics.tokenUsage[0].totalTokens).toBe(190);
   });
 });

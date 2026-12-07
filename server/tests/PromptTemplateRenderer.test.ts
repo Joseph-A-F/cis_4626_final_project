@@ -38,6 +38,12 @@ describe('Prompt Templates & PromptTemplateRenderer Tests', () => {
     expect(RESUME_REVIEW_SYSTEM_PROMPT).toContain('emit_gap_summary');
     expect(RESUME_REVIEW_SYSTEM_PROMPT).toContain('insert_gap_placeholder');
     expect(RESUME_REVIEW_SYSTEM_PROMPT).toContain('propose_resume_edit');
+    expect(RESUME_REVIEW_SYSTEM_PROMPT).toContain(
+      'call insert_gap_placeholder for missing requirements and call propose_resume_edit only to align already-evidenced bullets.'
+    );
+    expect(RESUME_REVIEW_SYSTEM_PROMPT).toContain(
+      'When the user answers a gap question: call propose_resume_edit (fill_gap with the existing gapId and bulletId if present, otherwise add_bullet/replace_bullet).'
+    );
 
     expect(RESUME_PDF_IMPORT_SYSTEM_PROMPT).toContain(
       'You are a resume-parsing extractor converting raw PDF text into JSON'

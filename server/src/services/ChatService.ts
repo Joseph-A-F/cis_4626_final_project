@@ -25,6 +25,7 @@ import {
   StreamExecutionCallbacks,
   StreamExecutionOptions,
   StreamExecutionResult,
+  TokenUsageSummary,
 } from './LlmService.js';
 
 /**
@@ -39,6 +40,7 @@ export interface IChatService {
   ): Promise<StreamExecutionResult>;
   cleanupMockRuntime(): void;
   getModelConfigStatuses?(): ModelConfigStatus[];
+  getTokenUsageSummaries?(): TokenUsageSummary[];
   logConfigurationReport?(): void;
 }
 
@@ -98,6 +100,13 @@ export class ChatService extends BaseService implements IChatService {
    */
   public getModelConfigStatuses(): ModelConfigStatus[] {
     return this.llmService.getModelConfigStatuses();
+  }
+
+  /**
+   * Returns cumulative token spend summaries grouped by model.
+   */
+  public getTokenUsageSummaries(): TokenUsageSummary[] {
+    return this.llmService.getTokenUsageSummaries();
   }
 
   /**

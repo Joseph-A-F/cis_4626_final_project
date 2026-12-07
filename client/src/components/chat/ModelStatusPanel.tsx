@@ -15,16 +15,30 @@
  */
 
 import React from 'react';
-import { ModelConfigStatus } from '../../types/chat';
+import {
+  LlmContextSnapshot,
+  ModelConfigStatus,
+  TokenUsageSummary,
+} from '../../types/chat';
 
 /**
  * Props for the `ModelStatusPanel` component.
  */
 interface ModelStatusPanelProps {
+  /** Backend priority-chain model diagnostics. */
   models: ModelConfigStatus[];
+  /** Whether model diagnostics are currently loading. */
   isLoading: boolean;
+  /** Error message returned when fetching diagnostics, if any. */
   error: string | null;
+  /** Callback to reload model readiness from the backend. */
   onRefresh: () => void;
+  /** Optional cumulative token usage records grouped by model. */
+  tokenUsage?: TokenUsageSummary[];
+  /** Optional live LangChain prompt/context snapshot for transparency. */
+  contextSnapshot?: LlmContextSnapshot;
+  /** Optional callback to reset client-stored token spend counters. */
+  onResetTokenUsage?: () => void;
 }
 
 /**
@@ -115,10 +129,134 @@ function formatModelTitle(item: ModelConfigStatus): React.ReactNode {
 }
 
 /**
- * Renders a single model status diagnostic card.
+ * Computes total tokens spent across all tracked models.
  */
-function renderModelCard(item: ModelConfigStatus, idx: number): React.ReactNode {
+function sumTotalTokens(tokenUsage: TokenUsageSummary[]): number {
+  let total = 0;
+  for (const item of tokenUsage) {
+    total += item.totalTokens;
+  }
+  return total;
+}
+
+/**
+ * Builds a lookup map from `<providerId>:<model>` to cumulative token spend.
+ */
+function indexUsageByModel(tokenUsage: TokenUsageSummary[]): Map<string, TokenUsageSummary> {
+  const map = new Map<string, TokenUsageSummary>();
+  for (const item of tokenUsage) {
+    const key = `${item.providerId}:${item.model}`;
+    map.set(key, item);
+  }
+  return map;
+}
+
+/**
+ * Formats a concise human-readable label for the active LangChain context mode.
+ */
+function formatPromptModeLabel(contextSnapshot: LlmContextSnapshot): string {
+  if (contextSnapshot.promptMode === 'resume_review') {
+    return 'Resume Review (Tool-Calling)';
+  }
+  return 'General Chat';
+}
+
+/**
+ * Renders the live LangChain context state and total token spend summary box.
+ */
+function renderContextAndTokenSummary(
+  contextSnapshot: LlmContextSnapshot | undefined,
+  tokenUsage: TokenUsageSummary[],
+  onResetTokenUsage?: () => void
+): React.ReactNode {
+  if (!contextSnapshot && tokenUsage.length === 0) {
+    return null;
+  }
+
+  const totalTokens = sumTotalTokens(tokenUsage);
+
+  return (
+    <div
+      className="llm-context-summary"
+      style={{
+        backgroundColor: '#ffffff',
+        border: '1px solid #cbd5e1',
+        borderRadius: '6px',
+        padding: '8px 10px',
+        marginBottom: '8px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '4px',
+        fontSize: '0.76rem',
+        color: '#334155',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '8px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <strong style={{ color: '#0f172a' }}>
+          LLM Context &amp; Token Spend ({totalTokens.toLocaleString()} total tokens)
+        </strong>
+        {tokenUsage.length > 0 && onResetTokenUsage && (
+          <button
+            type="button"
+            onClick={onResetTokenUsage}
+            style={{
+              fontSize: '0.72rem',
+              padding: '2px 7px',
+              borderRadius: '5px',
+              border: '1px solid #cbd5e1',
+              backgroundColor: '#f8fafc',
+              color: '#475569',
+              cursor: 'pointer',
+            }}
+          >
+            Reset Counters
+          </button>
+        )}
+      </div>
+
+      {contextSnapshot && (
+        <div style={{ color: '#475569' }}>
+          <strong>Mode:</strong> {formatPromptModeLabel(contextSnapshot)}
+          {contextSnapshot.company && (
+            <>
+              {' '}
+              · <strong>Target:</strong> {contextSnapshot.company}
+              {contextSnapshot.roleTitle && ` — ${contextSnapshot.roleTitle}`}
+            </>
+          )}
+          {' '}
+          · <strong>Sections:</strong> {contextSnapshot.sectionCount}
+          {' '}
+          · <strong>Open Gaps:</strong> {contextSnapshot.openGapCount}
+          {' '}
+          · <strong>Job Text:</strong> {contextSnapshot.jobPostingChars} chars
+          {' '}
+          · <strong>Turns:</strong> {contextSnapshot.messageCount}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Renders a single model status diagnostic card, including tracked token spend when available.
+ */
+function renderModelCard(
+  item: ModelConfigStatus,
+  idx: number,
+  usageByModel: Map<string, TokenUsageSummary>
+): React.ReactNode {
   const showDiagnosticDetails = !item.configured && (item.reason || item.suggestion);
+  const modelKey = `${item.providerId || ''}:${item.model || ''}`;
+  const modelUsage = usageByModel.get(modelKey);
 
   return (
     <div
@@ -146,7 +284,25 @@ function renderModelCard(item: ModelConfigStatus, idx: number): React.ReactNode 
           <span style={{ color: '#64748b', fontWeight: 600 }}>#{idx + 1}</span>
           {formatModelTitle(item)}
         </div>
-        <span style={getStatusBadgeStyle(item.configured)}>{getStatusBadgeLabel(item)}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {modelUsage && (
+            <span
+              style={{
+                fontSize: '0.71rem',
+                fontWeight: 600,
+                padding: '2px 7px',
+                borderRadius: '999px',
+                backgroundColor: '#eff6ff',
+                color: '#1d4ed8',
+              }}
+              title={`Input: ${modelUsage.inputTokens} | Output: ${modelUsage.outputTokens} (${modelUsage.source})`}
+            >
+              {modelUsage.totalTokens.toLocaleString()} tok ({modelUsage.inputTokens} in /{' '}
+              {modelUsage.outputTokens} out · {modelUsage.requestCount} req)
+            </span>
+          )}
+          <span style={getStatusBadgeStyle(item.configured)}>{getStatusBadgeLabel(item)}</span>
+        </div>
       </div>
 
       {showDiagnosticDetails && (
@@ -160,17 +316,21 @@ function renderModelCard(item: ModelConfigStatus, idx: number): React.ReactNode 
 
 /**
  * Collapsible panel listing all curated backend models in priority order along with
- * readiness status and specific configuration diagnostics for unconfigured entries.
+ * readiness status, tracked token spend, active LLM context state, and configuration diagnostics.
  */
 export const ModelStatusPanel: React.FC<ModelStatusPanelProps> = ({
   models,
   isLoading,
   error,
   onRefresh,
+  tokenUsage = [],
+  contextSnapshot,
+  onResetTokenUsage,
 }) => {
   const configuredModels = models.filter((model) => {
     return model.configured;
   });
+  const usageByModel = indexUsageByModel(tokenUsage);
 
   return (
     <div
@@ -211,6 +371,8 @@ export const ModelStatusPanel: React.FC<ModelStatusPanelProps> = ({
         </button>
       </div>
 
+      {renderContextAndTokenSummary(contextSnapshot, tokenUsage, onResetTokenUsage)}
+
       {error && (
         <div
           style={{
@@ -241,7 +403,7 @@ export const ModelStatusPanel: React.FC<ModelStatusPanelProps> = ({
           overflowY: 'auto',
         }}
       >
-        {models.map((item, idx) => renderModelCard(item, idx))}
+        {models.map((item, idx) => renderModelCard(item, idx, usageByModel))}
       </div>
     </div>
   );
