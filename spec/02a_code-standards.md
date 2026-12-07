@@ -9,7 +9,7 @@
 - Each interface member including variable should have documentation describing them unless it's obvious based on the name alone. 
 
 - Long functions should have comments that make it easier to see what part of process the code is at.
--  But Long functions are somewhat discouraged unless breaking them up would lead to more disorgnaization. 
+-  But Long functions are somewhat discouraged unless breaking them up would lead to more disorgnaization, or harder to follow code. 
 
 - The 
 
