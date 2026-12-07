@@ -15,7 +15,11 @@
 import { Request, Response } from 'express';
 import { BaseController } from './BaseController.js';
 import { ChatService, IChatService } from '../services/ChatService.js';
-import { ChatInputMessage, ResumeContextPayload } from '../services/LlmService.js';
+import {
+  ChatInputMessage,
+  EvaluationSessionMetadata,
+  ResumeContextPayload,
+} from '../services/LlmService.js';
 
 /**
  * HTTP controller exposing chat streaming (SSE), non-streaming chat, mock cleanup, and model status routes.
@@ -69,6 +73,7 @@ export class ChatController extends BaseController {
     }
 
     const resumeContext = this.extractResumeContext(req);
+    const evaluationMeta = this.extractEvaluationMeta(req);
     this.configureSseHeaders(res);
 
     const abortController = new AbortController();
@@ -114,7 +119,7 @@ export class ChatController extends BaseController {
           },
         },
         abortController.signal,
-        { resumeContext }
+        { resumeContext, evaluationMeta }
       );
 
       sendEvent('done', { status: 'completed' });
@@ -184,6 +189,17 @@ export class ChatController extends BaseController {
       return undefined;
     }
     return body.resumeContext as ResumeContextPayload;
+  }
+
+  /**
+   * Safely extracts optional `evaluationMeta` session tags from the request body.
+   */
+  private extractEvaluationMeta(req: Request): EvaluationSessionMetadata | undefined {
+    const body = req.body as { evaluationMeta?: unknown } | undefined;
+    if (!body || !body.evaluationMeta || typeof body.evaluationMeta !== 'object') {
+      return undefined;
+    }
+    return body.evaluationMeta as EvaluationSessionMetadata;
   }
 
   /**

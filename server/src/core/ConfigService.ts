@@ -75,6 +75,11 @@ export class ConfigService {
   public readonly mockTempDir: string;
 
   /**
+   * Directory path where server evaluation JSON logs are written.
+   */
+  public readonly evalLogDir: string;
+
+  /**
    * Maximum milliseconds to wait for an upstream LLM response or next streamed chunk before timing out.
    */
   public readonly llmRequestTimeoutMs: number;
@@ -108,6 +113,10 @@ export class ConfigService {
     this.mockTempDir = path.resolve(
       process.cwd(),
       process.env.MOCK_TEMP_DIR || 'temp/mock_runtime'
+    );
+    this.evalLogDir = path.resolve(
+      process.cwd(),
+      process.env.EVAL_LOG_DIR || 'logs'
     );
 
     // Parse LLM timeout, notice interval, and retry limits with safe lower bounds.

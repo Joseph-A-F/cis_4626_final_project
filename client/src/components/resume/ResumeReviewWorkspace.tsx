@@ -17,6 +17,8 @@
 
 import React, { useMemo, useState } from 'react';
 import { ChatMessage } from '../../types/chat';
+import { EvaluationSessionMetadata } from '../../types/evaluation';
+import { AutoPromptTrigger } from '../../hooks/useChatStream';
 import {
   GapReportSummary,
   JobApplicationRecord,
@@ -54,6 +56,17 @@ export interface ResumeReviewWorkspaceProps {
   onUpdateMasterResume: (nextMaster: ResumeDocument) => void;
   /** Marks the active job application as `'applied'` and navigates or notifies. */
   onMarkAsApplied: (applicationId: string) => void;
+  /** Optional evaluation profile/session metadata forwarded to chat requests. */
+  evaluationMeta?: EvaluationSessionMetadata;
+  /** Optional initial prompt auto-sent once for a fresh persona workspace. */
+  autoPrompt?: AutoPromptTrigger;
+  /** Optional callback recording UI interaction events for evaluation logs. */
+  onLogInteraction?: (
+    action: string,
+    targetId?: string,
+    detail?: string,
+    metadata?: Record<string, unknown>
+  ) => void;
 }
 
 const patchApplier = new ResumePatchApplier();
@@ -70,6 +83,9 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
   onUpdateApplication,
   onUpdateMasterResume,
   onMarkAsApplied,
+  evaluationMeta,
+  autoPrompt,
+  onLogInteraction,
 }) => {
   const [draftPrompt, setDraftPrompt] = useState<string>('');
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -219,6 +235,14 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
     } else {
       showToast('Confirmed edit applied to tailored resume.');
     }
+
+    if (onLogInteraction) {
+      onLogInteraction('suggestion_accepted', suggestion.id, suggestion.operation, {
+        saveToMaster,
+        editedBeforeAccept: Boolean(overrideText && overrideText !== suggestion.proposedText),
+        targetSectionId: suggestion.targetSectionId,
+      });
+    }
   };
 
   /**
@@ -241,6 +265,10 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
         pendingSuggestions: updatedSuggestions,
       };
     });
+
+    if (onLogInteraction) {
+      onLogInteraction('suggestion_rejected', suggestionId);
+    }
   };
 
   /**
@@ -276,6 +304,11 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
     });
 
     showToast(`Accepted ${pendingCountSnapshot} suggested edit(s) into tailored resume.`);
+    if (onLogInteraction) {
+      onLogInteraction('accepted_all_suggestions', application.id, undefined, {
+        count: pendingCountSnapshot,
+      });
+    }
   };
 
   /**
@@ -635,6 +668,8 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
             sessionKey={application.id}
             initialMessages={application.chatHistory}
             resumeContext={resumeContext}
+            evaluationMeta={evaluationMeta}
+            autoPrompt={autoPrompt}
             onMessagesChange={handleMessagesChange}
             onSuggestionReceived={handleSuggestionReceived}
             onGapReportReceived={handleGapReportReceived}

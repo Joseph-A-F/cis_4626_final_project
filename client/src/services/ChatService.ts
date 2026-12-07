@@ -29,6 +29,7 @@ import {
   ResumeContextPayload,
   ResumeEditSuggestion,
 } from '../types/resume';
+import { EvaluationSessionMetadata } from '../types/evaluation';
 
 /**
  * Outbound chat turn shape accepted by `ChatService.streamMessage()`.
@@ -60,6 +61,8 @@ export interface ChatServiceCallbacks {
 export interface ChatStreamOptions {
   /** Active Master + tailored resume snapshot for live AI diff generation. */
   resumeContext?: ResumeContextPayload;
+  /** Optional evaluation profile/session metadata for server JSON logging. */
+  evaluationMeta?: EvaluationSessionMetadata;
 }
 
 /**
@@ -109,6 +112,9 @@ export class ChatService {
     const requestPayload: Record<string, unknown> = { messages };
     if (options && options.resumeContext) {
       requestPayload.resumeContext = options.resumeContext;
+    }
+    if (options && options.evaluationMeta) {
+      requestPayload.evaluationMeta = options.evaluationMeta;
     }
 
     const response = await fetch(url, {

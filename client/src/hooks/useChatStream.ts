@@ -31,6 +31,7 @@ import {
   ResumeContextPayload,
   ResumeEditSuggestion,
 } from '../types/resume';
+import { EvaluationSessionMetadata } from '../types/evaluation';
 
 /**
  * Formats the current wall-clock time as a short `HH:MM` display string.
@@ -89,6 +90,16 @@ function computeInputLoadingLabel(isStreaming: boolean, messages: ChatMessage[])
 }
 
 /**
+ * Auto-triggered prompt payload dispatched when switching into a fresh evaluation persona.
+ */
+export interface AutoPromptTrigger {
+  /** Unique key ensuring each auto-prompt only triggers once. */
+  key: string;
+  /** Initial resume-review prompt text sent automatically. */
+  text: string;
+}
+
+/**
  * Optional workspace synchronization hooks passed to `useChatStream`.
  */
 export interface UseChatStreamOptions {
@@ -98,6 +109,10 @@ export interface UseChatStreamOptions {
   initialMessages?: ChatMessage[];
   /** Current Master + tailored resume snapshot passed to the backend for tool calls. */
   resumeContext?: ResumeContextPayload;
+  /** Optional evaluation profile/session metadata forwarded on each chat request. */
+  evaluationMeta?: EvaluationSessionMetadata;
+  /** Optional initial prompt dispatched automatically for fresh persona evaluations. */
+  autoPrompt?: AutoPromptTrigger;
   /** Notifies parent workspace whenever finalized message history updates. */
   onMessagesChange?: (messages: ChatMessage[]) => void;
   /** Notifies parent workspace when a confirmable AI suggestion arrives over SSE. */
@@ -179,6 +194,8 @@ export function useChatStream(
   const {
     initialMessages,
     resumeContext,
+    evaluationMeta,
+    autoPrompt,
     onMessagesChange,
     onSuggestionReceived,
     onGapReportReceived,
@@ -203,6 +220,7 @@ export function useChatStream(
   const onSuggestionReceivedRef = useRef(onSuggestionReceived);
   const onGapReportReceivedRef = useRef(onGapReportReceived);
   const shouldPersistMessagesRef = useRef<boolean>(false);
+  const triggeredAutoPromptKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     onMessagesChangeRef.current = onMessagesChange;
@@ -346,9 +364,22 @@ export function useChatStream(
       shouldPersistMessagesRef.current = true;
     };
 
-    let streamOptions: { resumeContext: ResumeContextPayload } | undefined;
-    if (resumeContext) {
-      streamOptions = { resumeContext };
+    let streamOptions:
+      | { resumeContext?: ResumeContextPayload; evaluationMeta?: EvaluationSessionMetadata }
+      | undefined;
+    if (resumeContext || evaluationMeta) {
+      const userTurnCount = updatedMessages.filter((msg) => msg.role === 'user').length;
+      let resolvedMeta: EvaluationSessionMetadata | undefined;
+      if (evaluationMeta) {
+        resolvedMeta = {
+          ...evaluationMeta,
+          turnIndex: userTurnCount,
+        };
+      }
+      streamOptions = {
+        resumeContext,
+        evaluationMeta: resolvedMeta,
+      };
     }
 
     try {
@@ -526,6 +557,26 @@ export function useChatStream(
       }
     }
   };
+
+  const handleSendMessageRef = useRef(handleSendMessage);
+  useEffect(() => {
+    handleSendMessageRef.current = handleSendMessage;
+  });
+
+  // Auto-send the server-provided initial review prompt once when switching into a fresh persona.
+  useEffect(() => {
+    if (!autoPrompt || !autoPrompt.text.trim()) {
+      return;
+    }
+    if (isStreaming || messages.length > 0) {
+      return;
+    }
+    if (triggeredAutoPromptKeyRef.current === autoPrompt.key) {
+      return;
+    }
+    triggeredAutoPromptKeyRef.current = autoPrompt.key;
+    void handleSendMessageRef.current(autoPrompt.text);
+  }, [autoPrompt, isStreaming, messages.length]);
 
   /**
    * Dismisses a single failover alert banner by its array index.

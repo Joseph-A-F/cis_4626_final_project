@@ -14,10 +14,12 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  ActiveProfileStore,
   InMemoryStorage,
   JobApplicationStore,
   MasterResumeStore,
   TokenUsageStore,
+  buildProfileStorageKeys,
   formatTimeSinceApplied,
 } from '../src/services/storage/StorageRepository';
 
@@ -129,5 +131,35 @@ describe('StorageRepository & Stores', () => {
 
     tokenStore.clear();
     expect(tokenStore.getTotalTokens()).toBe(0);
+  });
+
+  it('should isolate user profile data from evaluation persona storage keys', () => {
+    const profileStore = new ActiveProfileStore(storage);
+    expect(profileStore.load()).toBe('user');
+
+    profileStore.save('marathon-applier');
+    expect(profileStore.load()).toBe('marathon-applier');
+
+    const userKeys = buildProfileStorageKeys('user');
+    const personaKeys = buildProfileStorageKeys('marathon-applier');
+    expect(userKeys.masterKey).toBe('cis4626.master_resume');
+    expect(personaKeys.masterKey).toBe('cis4626.persona.marathon-applier.master_resume');
+
+    const userMaster = new MasterResumeStore(storage, userKeys.masterKey);
+    const savedUser = userMaster.load();
+    userMaster.save({
+      ...savedUser,
+      contact: { ...savedUser.contact, fullName: 'Real User' },
+    });
+
+    const personaMaster = new MasterResumeStore(storage, personaKeys.masterKey);
+    const savedPersona = personaMaster.load();
+    personaMaster.save({
+      ...savedPersona,
+      contact: { ...savedPersona.contact, fullName: 'Jordan Reyes' },
+    });
+
+    expect(userMaster.load().contact.fullName).toBe('Real User');
+    expect(personaMaster.load().contact.fullName).toBe('Jordan Reyes');
   });
 });

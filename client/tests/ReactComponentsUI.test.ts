@@ -17,6 +17,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ChatInput } from '../src/components/chat/ChatInput';
 import { ModelStatusPanel } from '../src/components/chat/ModelStatusPanel';
+import { ProfileAccountSelector } from '../src/components/evaluation/ProfileAccountSelector';
 import { MasterResumeView } from '../src/components/master/MasterResumeView';
 import { ResumeSuggestionDiffCard } from '../src/components/resume/ResumeSuggestionDiffCard';
 import { ApplicationTrackerTable } from '../src/components/tracker/ApplicationTrackerTable';
@@ -176,5 +177,46 @@ describe('React UI Component Unit Tests', () => {
     );
 
     expect(inputHtml).toContain('32 chars · ~8 est. tokens');
+  });
+
+  it('renders ProfileAccountSelector in user and active persona evaluation modes', () => {
+    const storage = new InMemoryStorage();
+    const master = new MasterResumeStore(storage).load();
+
+    const personas = [
+      {
+        id: 'marathon-applier',
+        label: 'Marathon Applier',
+        shortTag: 'Persona 1',
+        summary: 'Tests hobby and hackathon projects.',
+        targetCompany: 'Veloce Labs',
+        targetRoleTitle: 'Product Engineer',
+        jobDescriptionText: 'React and Python',
+        initialReviewPrompt: 'Analyze posting',
+        masterResume: master,
+      },
+    ];
+
+    const userHtml = renderToStaticMarkup(
+      React.createElement(ProfileAccountSelector, {
+        activeProfileId: 'user',
+        personas,
+        onSelectProfile: () => {},
+      })
+    );
+    expect(userHtml).toContain('My Profile');
+    expect(userHtml).toContain('Persona 1: Marathon Applier');
+    expect(userHtml).not.toContain('Eval Mode');
+
+    const personaHtml = renderToStaticMarkup(
+      React.createElement(ProfileAccountSelector, {
+        activeProfileId: 'marathon-applier',
+        personas,
+        onSelectProfile: () => {},
+        onResetPersona: () => {},
+      })
+    );
+    expect(personaHtml).toContain('Eval Mode');
+    expect(personaHtml).toContain('Reset Preset');
   });
 });

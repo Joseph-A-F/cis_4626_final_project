@@ -120,6 +120,9 @@ export class MockLlmRunner {
     }
 
     if (callbacks && toolInvocations.length > 0) {
+      if (callbacks.onToolCalls) {
+        callbacks.onToolCalls(toolInvocations);
+      }
       this.toolRegistry.dispatchToolInvocations(toolInvocations, callbacks);
     }
 

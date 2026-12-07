@@ -14,16 +14,27 @@
  */
 
 import { ChatController } from './controllers/ChatController.js';
+import { EvaluationController } from './controllers/EvaluationController.js';
 import { HealthController } from './controllers/HealthController.js';
 import { ResumeImportController } from './controllers/ResumeImportController.js';
 import { ConfigService } from './core/ConfigService.js';
 import { ServerApp } from './core/ServerApp.js';
 import { ChatService } from './services/ChatService.js';
+import { EvaluationLogService } from './services/evaluation/EvaluationLogService.js';
+import { EvaluationService } from './services/evaluation/EvaluationService.js';
 import { ResumeImportService } from './services/ResumeImportService.js';
 
 const config = ConfigService.getInstance();
 const serverApp = new ServerApp(config);
-const chatService = new ChatService(config);
+const evaluationLogService = new EvaluationLogService(config);
+const evaluationService = new EvaluationService(config, evaluationLogService);
+const chatService = new ChatService(
+  config,
+  undefined,
+  undefined,
+  undefined,
+  evaluationLogService
+);
 const resumeImportService = new ResumeImportService(config);
 
 chatService.logConfigurationReport();
@@ -31,6 +42,7 @@ chatService.logConfigurationReport();
 serverApp.registerController(new HealthController());
 serverApp.registerController(new ChatController(chatService));
 serverApp.registerController(new ResumeImportController(resumeImportService));
+serverApp.registerController(new EvaluationController(evaluationService));
 
 // Start the HTTP server and exit cleanly with a diagnostic log if binding fails.
 const startPromise = serverApp.start();

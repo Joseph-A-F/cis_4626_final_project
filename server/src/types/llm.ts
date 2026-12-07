@@ -236,6 +236,30 @@ export interface TokenUsageSummary {
 }
 
 /**
+ * Raw tool invocation payload captured from LangChain or mock streaming.
+ */
+export interface RawToolCallRecord {
+  /** Tool function name (`emit_gap_summary`, `insert_gap_placeholder`, `propose_resume_edit`). */
+  name: string;
+  /** Parsed JSON arguments object. */
+  args: Record<string, unknown>;
+}
+
+/**
+ * Metadata passed from the client identifying whether the active session is the user's profile or a persona.
+ */
+export interface EvaluationSessionMetadata {
+  /** Active profile mode (`user` or `persona`). */
+  profileMode: 'user' | 'persona';
+  /** Persona identifier when `profileMode === 'persona'`. */
+  personaId?: string;
+  /** Active job application identifier on the client. */
+  applicationId?: string;
+  /** 1-based conversation turn counter within the active application. */
+  turnIndex?: number;
+}
+
+/**
  * Callback hooks invoked during a streaming LLM execution.
  */
 export interface StreamExecutionCallbacks {
@@ -246,6 +270,7 @@ export interface StreamExecutionCallbacks {
   onSuggestion?: (suggestion: ResumeEditSuggestionEvent) => void;
   onGapReport?: (report: GapReportEvent) => void;
   onUsage?: (usage: TokenUsageSummary) => void;
+  onToolCalls?: (invocations: RawToolCallRecord[]) => void;
 }
 
 /**
@@ -254,6 +279,8 @@ export interface StreamExecutionCallbacks {
 export interface StreamExecutionOptions {
   /** Workspace resume snapshot enabling AI resume-editing tool calls. */
   resumeContext?: ResumeContextPayload;
+  /** Client evaluation session metadata for structured JSON logging. */
+  evaluationMeta?: EvaluationSessionMetadata;
 }
 
 /**
@@ -265,6 +292,8 @@ export interface StreamExecutionResult {
   failoverHistory: FailoverEvent[];
   /** Token usage metrics recorded for this completion. */
   usage?: TokenUsageSummary;
+  /** Ordered `<provider>:<model>` entries attempted during execution. */
+  attemptedModels?: string[];
 }
 
 /**

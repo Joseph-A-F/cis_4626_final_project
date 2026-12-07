@@ -24,6 +24,7 @@ import {
   ChatAttachment,
   ChatInputMessage,
   ChatModelFactory,
+  EvaluationSessionMetadata,
   FailoverEvent,
   GapPlaceholderEvent,
   GapReportEvent,
@@ -32,6 +33,7 @@ import {
   ModelConfigIssueCode,
   ModelConfigStatus,
   ProviderMetadata,
+  RawToolCallRecord,
   ResumeContextPayload,
   ResumeEditSuggestionEvent,
   ResumeSuggestionOperation,
@@ -55,6 +57,7 @@ export type {
   ChatAttachment,
   ChatInputMessage,
   ChatModelFactory,
+  EvaluationSessionMetadata,
   FailoverEvent,
   GapPlaceholderEvent,
   GapReportEvent,
@@ -63,6 +66,7 @@ export type {
   ModelConfigIssueCode,
   ModelConfigStatus,
   ProviderMetadata,
+  RawToolCallRecord,
   ResumeContextPayload,
   ResumeEditSuggestionEvent,
   ResumeSuggestionOperation,
@@ -194,6 +198,7 @@ export class LlmService extends BaseService {
   ): Promise<StreamExecutionResult> {
     const failoverHistory: FailoverEvent[] = [];
     const skippedModels: ModelConfigStatus[] = [];
+    const attemptedModels: string[] = [];
 
     for (let i = 0; i < this.entries.length; i++) {
       if (abortSignal && abortSignal.aborted) {
@@ -209,6 +214,7 @@ export class LlmService extends BaseService {
         continue;
       }
 
+      attemptedModels.push(`${entry.providerId}:${entry.model}`);
       const nextEntry = this.findNextConfiguredEntry(i + 1);
       const metadata: ProviderMetadata = {
         id: entry.providerId,
@@ -232,6 +238,7 @@ export class LlmService extends BaseService {
           provider: metadata,
           failoverHistory,
           usage: execution.usage,
+          attemptedModels,
         };
       } catch (err: unknown) {
         if (abortSignal && abortSignal.aborted) {
@@ -304,6 +311,9 @@ export class LlmService extends BaseService {
       if (resumeContext) {
         toolOptions.tools = this.toolRegistry.getTools();
         toolOptions.onToolCalls = (invocations) => {
+          if (callbacks.onToolCalls) {
+            callbacks.onToolCalls(invocations);
+          }
           this.toolRegistry.dispatchToolInvocations(invocations, callbacks);
         };
       }

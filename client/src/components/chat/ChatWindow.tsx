@@ -15,8 +15,9 @@
 
 import React, { useMemo, useState } from 'react';
 import { ChatService } from '../../services/ChatService';
-import { useChatStream } from '../../hooks/useChatStream';
+import { AutoPromptTrigger, useChatStream } from '../../hooks/useChatStream';
 import { ChatMessage } from '../../types/chat';
+import { EvaluationSessionMetadata } from '../../types/evaluation';
 import {
   GapReportSummary,
   ResumeContextPayload,
@@ -40,6 +41,10 @@ interface ChatWindowProps {
   initialMessages?: ChatMessage[];
   /** Live Master + tailored resume context sent with each chat request. */
   resumeContext?: ResumeContextPayload;
+  /** Optional evaluation profile/session metadata forwarded on chat stream requests. */
+  evaluationMeta?: EvaluationSessionMetadata;
+  /** Optional initial prompt auto-sent once for a fresh persona evaluation. */
+  autoPrompt?: AutoPromptTrigger;
   /** Callback invoked when message history updates. */
   onMessagesChange?: (messages: ChatMessage[]) => void;
   /** Callback invoked when the AI emits a confirmable resume suggestion over SSE. */
@@ -62,6 +67,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   sessionKey,
   initialMessages,
   resumeContext,
+  evaluationMeta,
+  autoPrompt,
   onMessagesChange,
   onSuggestionReceived,
   onGapReportReceived,
@@ -105,6 +112,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     sessionKey,
     initialMessages,
     resumeContext,
+    evaluationMeta,
+    autoPrompt,
     onMessagesChange,
     onSuggestionReceived,
     onGapReportReceived,

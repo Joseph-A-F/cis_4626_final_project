@@ -333,15 +333,26 @@ export class MasterResumeStore {
   private readonly repository: StorageRepository<ResumeDocument>;
 
   /**
-   * Initializes the Master Resume store with an optional custom storage backend.
+   * Initializes the Master Resume store with optional custom storage backend, key, and default factory.
    */
-  constructor(storage: StorageLike = resolveDefaultStorage()) {
+  constructor(
+    storage: StorageLike = resolveDefaultStorage(),
+    storageKey: string = MasterResumeStore.STORAGE_KEY,
+    createDefault: () => ResumeDocument = createDefaultMasterResume
+  ) {
     this.repository = new StorageRepository<ResumeDocument>(
-      MasterResumeStore.STORAGE_KEY,
+      storageKey,
       MasterResumeStore.SCHEMA_VERSION,
-      createDefaultMasterResume,
+      createDefault,
       storage
     );
+  }
+
+  /**
+   * Removes the stored Master Resume key from backing storage.
+   */
+  public clear(): void {
+    this.repository.clear();
   }
 
   /**
@@ -418,19 +429,27 @@ export class JobApplicationStore {
   private readonly patchApplier: ResumePatchApplier;
 
   /**
-   * Initializes the Job Application store with optional storage and patch-applier dependencies.
+   * Initializes the Job Application store with optional storage, patch applier, and custom storage key.
    */
   constructor(
     storage: StorageLike = resolveDefaultStorage(),
-    patchApplier: ResumePatchApplier = new ResumePatchApplier()
+    patchApplier: ResumePatchApplier = new ResumePatchApplier(),
+    storageKey: string = JobApplicationStore.STORAGE_KEY
   ) {
     this.repository = new StorageRepository<JobApplicationRecord[]>(
-      JobApplicationStore.STORAGE_KEY,
+      storageKey,
       JobApplicationStore.SCHEMA_VERSION,
       () => [],
       storage
     );
     this.patchApplier = patchApplier;
+  }
+
+  /**
+   * Removes all stored job applications for this store key.
+   */
+  public clearAll(): void {
+    this.repository.clear();
   }
 
   /**
@@ -680,5 +699,69 @@ export class TokenUsageStore {
    */
   public clear(): void {
     this.repository.clear();
+  }
+}
+
+/**
+ * Resolves isolated `localStorage` keys for `'user'` vs. server-defined evaluation personas.
+ */
+export function buildProfileStorageKeys(profileId: string): {
+  masterKey: string;
+  jobsKey: string;
+} {
+  if (profileId === 'user' || !profileId.trim()) {
+    return {
+      masterKey: 'cis4626.master_resume',
+      jobsKey: 'cis4626.job_applications',
+    };
+  }
+  const safeId = profileId.trim();
+  return {
+    masterKey: `cis4626.persona.${safeId}.master_resume`,
+    jobsKey: `cis4626.persona.${safeId}.job_applications`,
+  };
+}
+
+/**
+ * Persists which profile (`'user'` or persona ID) is currently selected in the top-right account selector.
+ */
+export class ActiveProfileStore {
+  private static readonly STORAGE_KEY = 'cis4626.active_profile';
+  private static readonly SCHEMA_VERSION = 1;
+  private readonly repository: StorageRepository<{ activeProfileId: string }>;
+
+  /**
+   * Initializes the active profile store.
+   */
+  constructor(storage: StorageLike = resolveDefaultStorage()) {
+    this.repository = new StorageRepository<{ activeProfileId: string }>(
+      ActiveProfileStore.STORAGE_KEY,
+      ActiveProfileStore.SCHEMA_VERSION,
+      () => ({ activeProfileId: 'user' }),
+      storage
+    );
+  }
+
+  /**
+   * Loads the currently active profile identifier (`'user'` by default).
+   */
+  public load(): string {
+    const record = this.repository.load();
+    if (record && typeof record.activeProfileId === 'string' && record.activeProfileId.trim()) {
+      return record.activeProfileId.trim();
+    }
+    return 'user';
+  }
+
+  /**
+   * Persists the selected profile identifier.
+   */
+  public save(profileId: string): string {
+    let resolved = 'user';
+    if (profileId && profileId.trim()) {
+      resolved = profileId.trim();
+    }
+    this.repository.save({ activeProfileId: resolved });
+    return resolved;
   }
 }

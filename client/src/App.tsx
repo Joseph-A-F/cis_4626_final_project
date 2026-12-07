@@ -15,16 +15,25 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { EvaluationService } from './services/EvaluationService';
 import { HealthService, HealthStatus } from './services/HealthService';
 import {
+  ActiveProfileStore,
   JobApplicationStore,
   MasterResumeStore,
+  buildProfileStorageKeys,
 } from './services/storage/StorageRepository';
+import { AutoPromptTrigger } from './hooks/useChatStream';
+import {
+  EvaluationPersonaPreset,
+  EvaluationSessionMetadata,
+} from './types/evaluation';
 import {
   ApplicationStage,
   JobApplicationRecord,
   ResumeDocument,
 } from './types/resume';
+import { ProfileAccountSelector } from './components/evaluation/ProfileAccountSelector';
 import { ResumeReviewWorkspace } from './components/resume/ResumeReviewWorkspace';
 import { MasterResumeView } from './components/master/MasterResumeView';
 import { ApplicationTrackerTable } from './components/tracker/ApplicationTrackerTable';
@@ -32,6 +41,7 @@ import { ApplicationTrackerTable } from './components/tracker/ApplicationTracker
 type WorkspaceTab = 'review' | 'master' | 'tracker';
 
 const healthService = new HealthService();
+const evaluationService = new EvaluationService();
 
 /**
  * Extracts a human-readable error message from an unknown thrown value.
@@ -73,17 +83,43 @@ function getTabButtonStyle(isActive: boolean): React.CSSProperties {
  * Root React component rendering the workspace navigation bar, collapsible health card, and active tab.
  */
 export function App() {
-  const masterStore = useMemo(() => new MasterResumeStore(), []);
-  const jobStore = useMemo(() => new JobApplicationStore(), []);
+  const activeProfileStore = useMemo(() => new ActiveProfileStore(), []);
+  const [activeProfileId, setActiveProfileId] = useState<string>(() => activeProfileStore.load());
+  const [personas, setPersonas] = useState<EvaluationPersonaPreset[]>([]);
+  const [personasLoading, setPersonasLoading] = useState<boolean>(true);
+  const [autoPrompt, setAutoPrompt] = useState<AutoPromptTrigger | undefined>(undefined);
+
+  const masterStore = useMemo(() => {
+    const keys = buildProfileStorageKeys(activeProfileId);
+    const matchingPersona = personas.find((preset) => preset.id === activeProfileId);
+    if (matchingPersona) {
+      return new MasterResumeStore(undefined, keys.masterKey, () => matchingPersona.masterResume);
+    }
+    return new MasterResumeStore(undefined, keys.masterKey);
+  }, [activeProfileId, personas]);
+
+  const jobStore = useMemo(() => {
+    const keys = buildProfileStorageKeys(activeProfileId);
+    return new JobApplicationStore(undefined, undefined, keys.jobsKey);
+  }, [activeProfileId]);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('review');
-  const [masterResume, setMasterResume] = useState<ResumeDocument>(() => masterStore.load());
+  const [masterResume, setMasterResume] = useState<ResumeDocument>(() => {
+    const keys = buildProfileStorageKeys(activeProfileStore.load());
+    const initialStore = new MasterResumeStore(undefined, keys.masterKey);
+    return initialStore.load();
+  });
   const [applications, setApplications] = useState<JobApplicationRecord[]>(() => {
-    const existing = jobStore.getAll();
+    const initialProfileId = activeProfileStore.load();
+    const keys = buildProfileStorageKeys(initialProfileId);
+    const initialMasterStore = new MasterResumeStore(undefined, keys.masterKey);
+    const initialMaster = initialMasterStore.load();
+    const initialJobStore = new JobApplicationStore(undefined, undefined, keys.jobsKey);
+    const existing = initialJobStore.getAll();
     if (existing.length > 0) {
       return existing;
     }
-    const initialDraft = jobStore.createFromMaster(masterStore.load(), {
+    const initialDraft = initialJobStore.createFromMaster(initialMaster, {
       company: 'Target Company',
       roleTitle: 'New Job Application',
       sourceLabel: 'Starter Workspace',
@@ -144,6 +180,195 @@ export function App() {
     };
   }, []);
 
+  // Load server-defined evaluation persona presets on initial mount.
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function loadPersonas() {
+      try {
+        const list = await evaluationService.getPersonas();
+        if (!isCancelled) {
+          setPersonas(list);
+        }
+      } catch {
+        // Leave persona list empty if backend is offline.
+      } finally {
+        if (!isCancelled) {
+          setPersonasLoading(false);
+        }
+      }
+    }
+
+    void loadPersonas();
+    return () => {
+      isCancelled = true;
+    };
+  }, []);
+
+  /**
+   * Records a UI interaction event in the server evaluation JSON log.
+   */
+  const logUiInteraction = useCallback(
+    (
+      action: string,
+      targetId?: string,
+      detail?: string,
+      metadata?: Record<string, unknown>
+    ) => {
+      let profileMode: 'user' | 'persona' = 'user';
+      let personaId: string | undefined;
+      if (activeProfileId !== 'user') {
+        profileMode = 'persona';
+        personaId = activeProfileId;
+      }
+
+      void evaluationService.logInteraction({
+        profileMode,
+        personaId,
+        applicationId: activeApplicationId,
+        action,
+        targetId,
+        detail,
+        metadata,
+      });
+    },
+    [activeProfileId, activeApplicationId]
+  );
+
+  /**
+   * Switches between the user's personal profile and a server-defined evaluation persona.
+   */
+  const handleSelectProfile = (nextProfileId: string) => {
+    const savedProfileId = activeProfileStore.save(nextProfileId);
+    setActiveProfileId(savedProfileId);
+
+    const keys = buildProfileStorageKeys(savedProfileId);
+    if (savedProfileId === 'user') {
+      const userMasterStore = new MasterResumeStore(undefined, keys.masterKey);
+      const userJobStore = new JobApplicationStore(undefined, undefined, keys.jobsKey);
+      const userMaster = userMasterStore.load();
+      let userApps = userJobStore.getAll();
+      if (userApps.length === 0) {
+        userApps = [
+          userJobStore.createFromMaster(userMaster, {
+            company: 'Target Company',
+            roleTitle: 'New Job Application',
+            sourceLabel: 'Starter Workspace',
+          }),
+        ];
+      }
+      setMasterResume(userMaster);
+      setApplications(userApps);
+      setActiveApplicationId(userApps[0].id);
+      setAutoPrompt(undefined);
+      void evaluationService.logInteraction({
+        profileMode: 'user',
+        applicationId: userApps[0].id,
+        action: 'persona_switched',
+        targetId: 'user',
+        detail: 'Switched back to user personal profile.',
+      });
+      return;
+    }
+
+    const preset = personas.find((item) => item.id === savedProfileId);
+    if (!preset) {
+      return;
+    }
+
+    const personaMasterStore = new MasterResumeStore(
+      undefined,
+      keys.masterKey,
+      () => preset.masterResume
+    );
+    const personaJobStore = new JobApplicationStore(undefined, undefined, keys.jobsKey);
+    const loadedMaster = personaMasterStore.load();
+    let personaApps = personaJobStore.getAll();
+
+    if (personaApps.length === 0) {
+      const savedPresetMaster = personaMasterStore.save(preset.masterResume);
+      const seededJob = personaJobStore.createFromMaster(savedPresetMaster, {
+        company: preset.targetCompany,
+        roleTitle: preset.targetRoleTitle,
+        sourceLabel: `Persona Preset (${preset.shortTag})`,
+        jobDescriptionText: preset.jobDescriptionText,
+      });
+      setMasterResume(savedPresetMaster);
+      personaApps = [seededJob];
+    } else {
+      setMasterResume(loadedMaster);
+    }
+
+    const targetJob = personaApps[0];
+    setApplications(personaApps);
+    setActiveApplicationId(targetJob.id);
+    setActiveTab('review');
+
+    if (targetJob.chatHistory.length === 0) {
+      setAutoPrompt({
+        key: `${preset.id}:${targetJob.id}:${Date.now()}`,
+        text: preset.initialReviewPrompt,
+      });
+    } else {
+      setAutoPrompt(undefined);
+    }
+
+    void evaluationService.logInteraction({
+      profileMode: 'persona',
+      personaId: preset.id,
+      applicationId: targetJob.id,
+      action: 'persona_switched',
+      targetId: preset.id,
+      detail: `Switched to ${preset.label}.`,
+    });
+  };
+
+  /**
+   * Resets an evaluation persona back to its server preset and re-triggers the auto-review prompt.
+   */
+  const handleResetPersona = (personaId: string) => {
+    const preset = personas.find((item) => item.id === personaId);
+    if (!preset) {
+      return;
+    }
+
+    const keys = buildProfileStorageKeys(preset.id);
+    const personaMasterStore = new MasterResumeStore(
+      undefined,
+      keys.masterKey,
+      () => preset.masterResume
+    );
+    const personaJobStore = new JobApplicationStore(undefined, undefined, keys.jobsKey);
+    personaMasterStore.clear();
+    personaJobStore.clearAll();
+
+    const freshMaster = personaMasterStore.save(preset.masterResume);
+    const freshJob = personaJobStore.createFromMaster(freshMaster, {
+      company: preset.targetCompany,
+      roleTitle: preset.targetRoleTitle,
+      sourceLabel: `Persona Preset (${preset.shortTag})`,
+      jobDescriptionText: preset.jobDescriptionText,
+    });
+
+    setMasterResume(freshMaster);
+    setApplications([freshJob]);
+    setActiveApplicationId(freshJob.id);
+    setActiveTab('review');
+    setAutoPrompt({
+      key: `${preset.id}:${freshJob.id}:${Date.now()}`,
+      text: preset.initialReviewPrompt,
+    });
+
+    void evaluationService.logInteraction({
+      profileMode: 'persona',
+      personaId: preset.id,
+      applicationId: freshJob.id,
+      action: 'persona_reset',
+      targetId: preset.id,
+      detail: `Reset preset for ${preset.label}.`,
+    });
+  };
+
   /**
    * Persists Master Resume updates into `localStorage`.
    */
@@ -168,6 +393,7 @@ export function App() {
     setApplications(jobStore.getAll());
     setActiveApplicationId(created.id);
     setActiveTab('review');
+    logUiInteraction('created_application', created.id);
   };
 
   /**
@@ -216,6 +442,7 @@ export function App() {
     jobStore.markAsApplied(id);
     setApplications(jobStore.getAll());
     setActiveTab('tracker');
+    logUiInteraction('marked_applied', id);
   };
 
   /**
@@ -224,6 +451,7 @@ export function App() {
   const handleChangeStage = (id: string, stage: ApplicationStage) => {
     jobStore.updateStage(id, stage);
     setApplications(jobStore.getAll());
+    logUiInteraction('stage_changed', id, stage);
   };
 
   /**
@@ -244,6 +472,26 @@ export function App() {
 
   const activeApplication =
     applications.find((item) => item.id === activeApplicationId) || applications[0];
+
+  const evaluationMeta: EvaluationSessionMetadata = useMemo(() => {
+    let profileMode: 'user' | 'persona' = 'user';
+    let personaId: string | undefined;
+    if (activeProfileId !== 'user') {
+      profileMode = 'persona';
+      personaId = activeProfileId;
+    }
+
+    let applicationId: string | undefined;
+    if (activeApplication) {
+      applicationId = activeApplication.id;
+    }
+
+    return {
+      profileMode,
+      personaId,
+      applicationId,
+    };
+  }, [activeProfileId, activeApplication]);
 
   /**
    * Renders the compact backend status pill for the top navigation bar.
@@ -312,7 +560,15 @@ export function App() {
           </button>
         </nav>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <ProfileAccountSelector
+            activeProfileId={activeProfileId}
+            personas={personas}
+            isLoading={personasLoading}
+            onSelectProfile={handleSelectProfile}
+            onResetPersona={handleResetPersona}
+          />
+
           <button
             type="button"
             onClick={() => setShowHealthDrawer((prev) => !prev)}
@@ -400,6 +656,9 @@ export function App() {
           }}
           onUpdateMasterResume={handleUpdateMasterResume}
           onMarkAsApplied={handleMarkAsApplied}
+          evaluationMeta={evaluationMeta}
+          autoPrompt={autoPrompt}
+          onLogInteraction={logUiInteraction}
         />
       )}
 
