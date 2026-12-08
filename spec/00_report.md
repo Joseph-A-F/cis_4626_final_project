@@ -3,9 +3,9 @@
 
 ## 1. Introduction
 
-Recruiters are using more automated filters to focus human effort onto a number of applicants that they can manage. Tailoring resumes to job posting are increasingly seen as required to have luck in getting hired or at least seen. AI could, and has already been utilized for this tailoring, but there isn't software that provides a more interactive experience for tailoring resumes, that keeps humans in the loop. This project was developed to provide that experience. 
+Recruiters are using more automated filters to focus human effort onto a number of applicants that they can manage. Tailoring resumes to job posting is increasingly seen as required to have luck in getting hired or at least seen. AI could, and has already been utilized for this tailoring, but there isn't software that provides a more interactive experience for tailoring resumes, that keeps humans in the loop. This project was developed to provide that experience. 
 
-The application window is organized with the resume on the left and the chat window on the right. When setting up this profile, the program would allow for importing the user's master resume and that information would be saved in the user's local storage on their browser. The user would save a PDF or screenshot of the job posting webpage on LinkedIn or the employer's website and upload it to the chatbot prompt, or use a purpose built extension for this purpose. The chatbot would transcribe the screenshot or PDF and generate a dashboard for the job application that includes a job-specific resume directly copied from the master resume, including gaps where skills and experience required for the job application are missing from the master resume. The chatbot would then generate a summary of what is missing. After reviewing the chatbot's response, the user would iterate on the resume by responding to the chatbot's questions to fill in the blank spaces the chatbot left to denote missing skills and experience.  These refinements will be added back to the master resume (Note: not removing or replacing previous data).  After applying on the employer's website, the user would check off the job posting as applied on the web application, and it would be added to a table of pending job applications, tracking how long it's been since the user applied and the current stage. The Idea is to gradually accumulate material for tailored resumes for each job, so each job application makes the next one easier and easier. 
+The application window is organized with the resume on the left and the chat window on the right. When setting up this profile, the program would allow for importing the user's master resume and that information would be saved in the user's local storage on their browser. The user would save a PDF or screenshot of the job posting webpage on LinkedIn or the employer's website and upload it to the chatbot prompt. The chatbot would transcribe the screenshot or PDF populate the job-application workspace (across three tabs: Resume Review, Master Resume, and Applications) that includes a job-specific resume directly copied from the master resume, including gaps where skills and experience required for the job application are missing from the master resume. The chatbot would then generate a summary of what is missing. After reviewing the chatbot's response, the user would iterate on the resume by responding to the chatbot's questions to fill in the blank spaces the chatbot left to denote missing skills and experience.  These refinements will be added back to the master resume (Note: not removing or replacing previous data).  After applying on the employer's website, the user would check off the job posting as applied on the web application, and it would be added to a table of pending job applications, tracking how long it's been since the user applied and the current stage. The Idea is to gradually accumulate material for tailored resumes for each job, so each job application makes the next one easier and easier. 
 
 #### User Personas 
 
@@ -16,7 +16,7 @@ The following is the user personas for this project that will be used in evaluat
        - New Grad/ Career Switcher with coursework/projects including personal projects but with some missing skills. 
        - Has familiarity in languages like Java, Python and C but doesn't have much familiarity in Javascript.
      - Target Role and Gaps in their resume:
-       - They lack familiarity in full vibecoding, and only used it assisstively in a full editor. 
+       - They lack familiarity in full vibe-coding, and only used it assisstively in a full editor. 
        - Personal projects are largely for personal use but is failing to consider other people using their hobby projects as something worth including in their resume. 
        - Has a hackathon project but fails to consider adding the fact he won in the project. 
 1) Thin-Resume Undergrad
@@ -44,7 +44,15 @@ The following is the user personas for this project that will be used in evaluat
 
 The program is designed as an object oriented standard react and node.js web application using typescript on both ends. The project does not require a database, and for the purposes of evaluation, logging is done by saving information into json files in a folder in the server's source code. 
 
-The server itself is organized 
+#### Front-end
+
+#### Prompt Layer 
+
+#### Advanced Techniques 
+
+#### LLM Integration 
+
+
 
 
 ```mermaid
@@ -147,13 +155,32 @@ You are a resume-tailoring assisstant helping the user adapt their Master Resume
 
 ## 4. Advanced Technique
 
+For this project it was determined that Tool/Calling was the most effective option available for implementing resume edits. 
 
+The process starts with PDF injestion via the pdfjs-dist library. When the request is on the server, PDFs are then decoded into it's text via pdfjs-dist, and attachments are preserved if possible. It then generates a system prompt, depending on whether or not the user has added a resume and job posting. If there is a resume context the LLMService provides the json toolchain defined in ResumeToolRegistry, LangChainStreamRunner binds the tools with the chat model before sending the prompt. LangChainStreamRunner collects the tool calls the model responded back with, and the proposed edits and gap reports are then shown to the user on the frontend to manually accept/decline or respond to.
 
+ LangChain's ability to call tools supports the functionality of having an example resume present on the left side of the screen and it was already chosen as the library for model failover. This approach also supports this simple feedback response loop with the human user having to respond to the LLMs questions, identifying how to clarify or fill missing gaps in the resume, and that the LLM isn't making assumptions. 
+
+One edgecase would be that some providers emit incremental tool_call_chunks or whole tool_calls while local models may not be compatible with tool calls at all. 
+
+tool invocation is avilable in the appendix
 
 ## 5. Evaluation
 
 *(Include at least 3 test cases with diverse user profiles and requests, showing generated prompts, LLM outputs, and analysis of successes and failures.)*
 
+When being run locally on a dev machine the application runs unit tests for the entire project, including react UI components, and server processes. This is executed when the project is run via the python run script. 
+
+To evaluate the prototype, the app has a profile account selector backed by EvaluationPersonaPresents.ts, that switches from the user's profile to sample resumes and job posting based of the user persona's defined in the specs. The ResumeDocument presets for these User Personas would be defined in an evaluation module in the server. When the user switches to these user personas, the server automatically sends the resume review prompt to the provider. User's real profile will be stached before so data is not lost.  
+
+Both user and persona input prompts and user interactions are logged in plain .json in a log folder seperated by date of server start, sessionid, personaId. It would log the following.  
+	- session identifiers
+	- inputs
+	- token usage
+	- context snapshot
+	- model routing 
+	- and the raw outputs for the LLMs 
+		- including status and error 
 
 
 ## 6. Iterative Refinement
@@ -164,9 +191,205 @@ You are a resume-tailoring assisstant helping the user adapt their Master Resume
 
 ## 7. Ethical Considerations
 
-
+The ethics of this project are vital considering the sensitivity of importance of what it is tasked with doing. In this project, the following concerns are addressed: 
+- Provider Failiure 
+  - The user should also have the option of knowing the state of the server when using the web app, and the state of the LLM context, that are available through LangChain.
+  - The current model being used should be known by the user at all times via an indicator on the topbar of the UI 
+  - The error and failover notice should also start off discrete like a small status alongside the current provider in this toolbar, but if selected should show the full error. 
+- Bias 
+	- The user's ability to edit the ai bots recommendation can ovveride biased phrasing 
+- Hallucination Risk 
+	- The program will have a snapshotting feature that captures the resume state before an change to the resume, ai edit, human edit, or response from the model as well. allowing the user to walk back changes, with an undo button on the top bar or pressing cntrl+z. 
+	- The models are given multiple guardrails with the system prompt, and tool descriptions to not introduct unverified information, or proposed edits based on assumptions it isn't 100% confident in.  
+- Data Privacy 
+	- Local Storage, no central database beyond the logging necessary for evaluation testing. 
+	- The web interface would have a button that allows the user to wipe the user session data from the local storage if the user wants to (Also useful in debugging and testing).  
+- Overreliance
+	- issue of overuse, or complatency 
+	- For this project, the model not automatically applying the changes, and not having a ReAct loop was deliberately chosen so that the human user is still in the loop when it comes to tailoring their resume. 
 
 ## 8. Conclusion & Future Work
 
 
+- Room for improvement 
+	- Logging 
+		- The prototype in hindsight should have had a logging view that aggregated and better organized view for gathering info 
+	- Provider Traffic 
+		- provider traffic will be a hurtle if this project was fully deployed 
+		- Testing more providers other then Gemini should have been tested more thoroughly 
+	- User Experience 
+		- Sound cues would have made the experience more convenient for the user if they will have to wait a while for a reply back from a model 
+
+
+
+# 0. Apendix 
+
+
+Two examples of a tool call that an agent made:  
+```json 
+"toolCalls": [
+          {
+            "name": "emit_gap_summary",
+            "args": {
+              "transcribedJobText": "Qualifications:\n- Proficiency in React, TypeScript, Node.js/Express, and RESTful API integration.\n- Experience building responsive dashboards and persisting structured state in SQL/NoSQL.\n- Familiarity with automated unit/integration testing (Vitest or Jest) and Git workflows.",
+              "company": "Beacon Analytics",
+              "missingSkills": [
+                "Responsive Dashboards",
+                "NoSQL Data Persistence",
+                "RESTful API Integration"
+              ],
+              "roleTitle": "Junior Full-Stack Software Developer"
+            }
+          },
+          {
+            "name": "insert_gap_placeholder",
+            "args": {
+              "promptQuestion": "Have you built responsive dashboards or used NoSQL databases (e.g., MongoDB, DynamoDB, Firebase) in any academic projects or personal web applications?",
+              "sectionId": "sec-experience",
+              "itemId": "item-mxdiijnm-5-p8ntu",
+              "requiredSkill": "Responsive Dashboards & NoSQL"
+            }
+          },
+          {
+            "name": "propose_resume_edit",
+            "args": {
+              "rationale": "Tailors the summary to directly feature core job requirements including React, TypeScript, Node.js/Express, and REST APIs.",
+              "targetBulletId": "bul-mxdiijnm-1-yurtb",
+              "proposedText": "Detail-oriented Computer Information Systems graduate with practical experience developing TypeScript/React user interfaces, Node.js/Express REST APIs, and SQL database integrations.",
+              "operation": "update_summary",
+              "originalText": "Recent Computer Information Systems graduate with coursework and lab projects building browser interfaces and web server modules.",
+              "targetSectionId": "sec-summary",
+              "targetItemId": "item-mxdiijnm-2-67bp6"
+            }
+          },
+```
+
+
+
+
+```ts 
+    const proposeEditTool = tool(
+      async (input) => JSON.stringify(input),
+      {
+        name: 'propose_resume_edit',
+        description:
+          'Propose a confirmable edit suggestion on the left-hand resume pane. Never invent ' +
+          'experience the user has not confirmed; use fill_gap after the user answers a gap question.',
+        schema: {
+          type: 'object',
+          properties: {
+            operation: {
+              type: 'string',
+              enum: [
+                'replace_bullet',
+                'add_bullet',
+                'fill_gap',
+                'update_summary',
+                'add_section',
+              ],
+              description: 'The type of resume change to show as a confirmable diff card.',
+            },
+            targetSectionId: {
+              type: 'string',
+              description: 'Target section ID from the user tailored resume.',
+            },
+            targetSectionHeading: {
+              type: 'string',
+              description: 'Heading of the target section (required when operation is add_section).',
+            },
+            targetItemId: {
+              type: 'string',
+              description: 'Target item ID inside the section.',
+            },
+            targetBulletId: {
+              type: 'string',
+              description: 'Target bullet ID when replacing a bullet or filling a gap slot.',
+            },
+            targetGapId: {
+              type: 'string',
+              description: 'Linked gap ID if this edit resolves an open gap placeholder.',
+            },
+            originalText: {
+              type: 'string',
+              description: 'Current bullet text being replaced (empty string for new additions).',
+            },
+            proposedText: {
+              type: 'string',
+              description: 'Proposed tailored resume text awaiting user confirmation.',
+            },
+            rationale: {
+              type: 'string',
+              description: 'Short explanation of why this edit aligns with the job posting.',
+            },
+          },
+          required: ['operation', 'targetSectionId', 'proposedText', 'rationale'],
+        },
+      }
+    );
+
+```
+
+```ts
+
+    const insertGapTool = tool(
+      async (input) => JSON.stringify(input),
+      {
+        name: 'insert_gap_placeholder',
+        description:
+          'Insert a visible [GAP] placeholder slot into a specific resume section where a ' +
+          'job-required skill or experience is missing from the Master Resume.',
+        schema: {
+          type: 'object',
+          properties: {
+            sectionId: {
+              type: 'string',
+              description: 'Existing configured section ID from the tailored resume snapshot.',
+            },
+            itemId: {
+              type: 'string',
+              description: 'Optional item ID inside that section where the gap slot belongs.',
+            },
+            requiredSkill: {
+              type: 'string',
+              description: 'Short label of the missing skill or requirement (e.g., "Kubernetes").',
+            },
+            promptQuestion: {
+              type: 'string',
+              description: 'Follow-up question asking the user about relevant experience for this gap.',
+            },
+          },
+          required: ['sectionId', 'requiredSkill', 'promptQuestion'],
+        },
+      }
+    );
+```
+
+```ts 
+   const emitGapSummaryTool = tool(
+      async (input) => JSON.stringify(input),
+      {
+        name: 'emit_gap_summary',
+        description:
+          'Record the transcribed job posting company, role title, and concise list of required ' +
+          'skills or experiences missing from the user Master Resume.',
+        schema: {
+          type: 'object',
+          properties: {
+            company: { type: 'string', description: 'Employer name extracted from job posting.' },
+            roleTitle: { type: 'string', description: 'Target job title extracted from job posting.' },
+            missingSkills: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'List of missing required skills or qualifications.',
+            },
+            transcribedJobText: {
+              type: 'string',
+              description: 'Clean plain-text transcription of an uploaded job posting screenshot or PDF.',
+            },
+          },
+          required: ['missingSkills'],
+        },
+      }
+    );
+```
 
