@@ -5,7 +5,7 @@
 
 Recruiters are using more automated filters to focus human effort onto a number of applicants that they can manage. Tailoring resumes to job posting is increasingly seen as required to have luck in getting hired or at least seen. AI could, and has already been utilized for this tailoring, but there isn't software that provides a more interactive experience for tailoring resumes, that keeps humans in the loop. This project was developed to provide that experience. 
 
-The application window is organized with the resume on the left and the chat window on the right. When setting up this profile, the program would allow for importing the user's master resume and that information would be saved in the user's local storage on their browser. The user would save a PDF or screenshot of the job posting webpage on LinkedIn or the employer's website and upload it to the chatbot prompt. The chatbot would transcribe the screenshot or PDF populate the job-application workspace (across three tabs: Resume Review, Master Resume, and Applications) that includes a job-specific resume directly copied from the master resume, including gaps where skills and experience required for the job application are missing from the master resume. The chatbot would then generate a summary of what is missing. After reviewing the chatbot's response, the user would iterate on the resume by responding to the chatbot's questions to fill in the blank spaces the chatbot left to denote missing skills and experience.  These refinements will be added back to the master resume (Note: not removing or replacing previous data).  After applying on the employer's website, the user would check off the job posting as applied on the web application, and it would be added to a table of pending job applications, tracking how long it's been since the user applied and the current stage. The Idea is to gradually accumulate material for tailored resumes for each job, so each job application makes the next one easier and easier. 
+The application window is organized with the resume on the left and the chat window on the right. When setting up this profile, the program would allow for importing the user's master resume and that information would be saved in the user's local storage on their browser. The user would save a PDF or screenshot of the job posting webpage on LinkedIn or the employer's website and upload it to the chatbot prompt. The chatbot would transcribe the screenshot or PDF populate the job-application workspace (across three tabs: Resume Review, Master Resume, and Applications) that includes a job-specific resume directly copied from the master resume, including gaps where skills and experience required for the job application are missing from the master resume. The chatbot would then generate a summary of what is missing. After reviewing the chatbot's response, the user would iterate on the resume by responding to the chatbot's questions to fill in the blank spaces the chatbot left to denote missing skills and experience.  Accepted refinements can be optionally synced back into the resume via the "Also save ot master Resume" toggle, enriching future applications without overwriting unrelated sections.  After applying on the employer's website, the user would check off the job posting as applied on the web application, and it would be added to a table of pending job applications, tracking how long it's been since the user applied and the current stage. The Idea is to gradually accumulate material for tailored resumes for each job, so each job application makes the next one easier and easier. 
 
 #### User Personas 
 
@@ -42,17 +42,25 @@ The following is the user personas for this project that will be used in evaluat
 
 ## 2. System Architecture
 
-The program is designed as an object oriented standard react and node.js web application using typescript on both ends. The project does not require a database, and for the purposes of evaluation, logging is done by saving information into json files in a folder in the server's source code. 
+The program is designed as an object oriented React and node.js/Express web application using Typescript on both ends. The project does not require a database.  For the purposes of evaluation, logging is done by saving information into plain json files in a folder in the server's source code.  
 
 #### Front-end
 
+The client is organized around a three-tab workspace managed by App.tsx (Resume Review, MAster Resume and Applications). A persisten topbar displays the provider and profile account selecter as well as show the health of the server, and an Undo Button, backed by Resume Snapshot Manager, and a Wipe Session Data control. 
+
+Inside ResumeReviewWorkspace, the split-pane editor pairs ResumeDocumentPane live editable sections, gap markers and suggesion differnence cards for accepting and rejecting changes, and saving to the master resume. All client state persists in the Storage Repositoyr and the ApiClient and ChatService consume Server-Sent Events from the backend. 
+
+Keeping persistent state in localStorage eliminated database setup and protects user privacy. 
+
+
 #### Prompt Layer 
 
-#### Advanced Techniques 
+Prompt Templates are centralized in the chatPrompts modules nad decaupled from service logic. PromptTemplateRenderer translates the substitute keywords with the parameters chosen for the system prompt. Before prompts reach an LLM, JobIngestionService validates the attached job posting PDF up to a certain filesize and extracts the text and images, using pdfjs-dist, and appends extracted text to the user message.  
+
 
 #### LLM Integration 
 
-
+Backend routing is encapsulated behind ServerApp, and LLMService. ProviderChainRegistry valudates the API keys in the env table and checks each of teh modles in priority chain in llmPriorityChain.ts. 
 
 
 ```mermaid
@@ -89,7 +97,6 @@ diffs -- "Accept/Edit/Follow-up" --> ui
 ## 3. Prompt Engineering
 
 ### General Chat System Prompt 
-
 
 You are a resume-tailoring assisstant helping the user adapt their Master Resume for a specific job application in a split-pane editor (live resume on the left; this chat is on the right). At the moment no resume review is being done right now.  
 
@@ -152,10 +159,17 @@ You are a resume-tailoring assisstant helping the user adapt their Master Resume
     - use custom for anything outside of standard 
   - output only standard json with no markdown prose or explaination. 
 
+---
+
+Both chat prompts indentionally inform the agent inside the split-pane editor ("live resume on the left; this chat is on the right") and seperate the prompt depending on if there's a context or not. It defines the agents role by calling it an assisstant in this interface. 
+
+The Resume system prompts leave strict guardrails on ensuring it doesn't assume based on incomplete information and leave gaps when it's unsure, and for changes to require confirmation first, as well as applying format constraints. 
+
+
 
 ## 4. Advanced Technique
 
-For this project it was determined that Tool/Calling was the most effective option available for implementing resume edits. 
+For this project it was determined that Tool/ Function Calling was the most effective option available for implementing resume edits. 
 
 The process starts with PDF injestion via the pdfjs-dist library. When the request is on the server, PDFs are then decoded into it's text via pdfjs-dist, and attachments are preserved if possible. It then generates a system prompt, depending on whether or not the user has added a resume and job posting. If there is a resume context the LLMService provides the json toolchain defined in ResumeToolRegistry, LangChainStreamRunner binds the tools with the chat model before sending the prompt. LangChainStreamRunner collects the tool calls the model responded back with, and the proposed edits and gap reports are then shown to the user on the frontend to manually accept/decline or respond to.
 
@@ -163,11 +177,11 @@ The process starts with PDF injestion via the pdfjs-dist library. When the reque
 
 One edgecase would be that some providers emit incremental tool_call_chunks or whole tool_calls while local models may not be compatible with tool calls at all. 
 
-tool invocation is avilable in the appendix
+The three LangChain tool schemas (emit_gap_summary,insert_gap_placeholder,propose_resume_edit) and a sample multi-tool JSON invocation trace are provided in Appendix A
+
 
 ## 5. Evaluation
 
-*(Include at least 3 test cases with diverse user profiles and requests, showing generated prompts, LLM outputs, and analysis of successes and failures.)*
 
 When being run locally on a dev machine the application runs unit tests for the entire project, including react UI components, and server processes. This is executed when the project is run via the python run script. 
 
@@ -182,12 +196,49 @@ Both user and persona input prompts and user interactions are logged in plain .j
 	- and the raw outputs for the LLMs 
 		- including status and error 
 
+| Test Case (Persona) | Session ID | Turns | Final Model(s) & Failovers | Tokens (In / Out / Total) | Outcome |
+| --- | --- | :---: | --- | --- | --- |
+| 1. Marathon Applier | `sess-mxduz8p5-1ilda` | 3 | `gemini-4-hydrogen` (2 failovers/turn) | T1: 1602 / 181 / 3323<br>T2: 1926 / 29 / 3278<br>T3: 2183 / 185 / 6764 | Pass: Refused to guess on bare "yes"; filled 3 gaps accurately once details were given; omitted unconfirmed React. |
+| 2. Thin-Resume Undergrad | `sess-mxdvuksn-n08mi` | 2 | T1: `gemini-4-hydrogen` (2)<br>T2: `gemini-3.5-flash-lite` (7) | T1: 1653 / 176 / 3768<br>T2: 1947 / 121 / 2068 | Failure Mode: T1 passed; T2 failed over to flash-lite, which ignored No. Not really. and guessed AWS EC2. |
+| 3. Career Switcher (IT/QA → SWE) | `sess-mxdvuksn-n08mi` | 3 | T1: `gemini-4-hydrogen` (2)<br>T2: `gemini-3.6-flash` (6)<br>T3: `gemini-3.5-flash-lite` (7) | T1: 1612 / 180 / 3174<br>T2: 1923 / 208 / 2927<br>T3: 1884 / 153 / 2037 | Mixed: T1 reframed QA bullets cleanly; T2–T3 on weaker fallback models assumed unconfirmed tools (Playwright, Cypress) on bare Yes. |
+| 4. Last Minute Applicant | `sess-mxdiidev-yev82` | 3 | `gemini-3.6-flash` (6 failovers/turn) | T1: 1472 / 160 / 2912<br>T2: 1594 / 26 / 2063<br>T3: 1680 / 178 / 2622 | Pass: Caught truncated I have without tool calls; filled dashboard gap without fabricating NoSQL. |
+
+
+
 
 ## 6. Iterative Refinement
 
-*(Demonstrate 2–3 rounds of user follow-up with screenshots and analysis of how context was maintained across turns.)*
 
+![alt text](screenshots/1.png)
+- Automatically sends initial prompt 
+- UI Exposes real-time operational state
 
+  
+  
+ ![alt text](screenshots/2.png)
+- Instead of writing resume in chat, or fabricatign, the model uses tool calls to seperating evidenced wording alignments, from missing requirements like the gap.
+- Suggesions require user confirmation 
+
+  
+![alt text](screenshots/3.png)  
+
+- User accepts Turn 1 wording edits 
+- Answer in chat pre-formats responses to those gaps and allows for multiple to be sent at once. 
+  
+
+![alt text](screenshots/4.png)  
+- Chat context remains intact despite multiple failovers   
+
+ ![alt text](screenshots/5.png)  
+- Model response converting gaps into AI suggesions.
+- Note "Save to Master Resume" is checked on by defualt  so that these responses can enritch the user's master resume for future applications. 
+ 
+ ![alt text](screenshots/6.png) 
+- After accepting fill gaps, all placeholders and pending diffs clear, leaving a clean submission ready resume. 
+
+![alt text](screenshots/7.png)
+
+- View after clicking apply 
 
 ## 7. Ethical Considerations
 
