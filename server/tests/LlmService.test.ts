@@ -680,4 +680,99 @@ describe('LlmService Unit Tests', () => {
       fs.rmSync(testTempDir, { recursive: true, force: true });
     }
   });
+
+  it('should continue with a ToolMessage when a model stops after emit_gap_summary with empty text', async () => {
+    const testTempDir = path.resolve(process.cwd(), 'temp/test_summary_followup_' + Date.now());
+    const config = {
+      geminiApiKey: 'test-gemini-key',
+      mockTempDir: testTempDir,
+    } as ConfigService;
+
+    let streamCallCount = 0;
+    const summaryThenFollowupModel = {
+      bindTools() {
+        return this;
+      },
+      async stream(messages: unknown[]) {
+        streamCallCount += 1;
+        if (streamCallCount === 1) {
+          return (async function* () {
+            yield {
+              content: '',
+              tool_calls: [
+                {
+                  id: 'call_summary_1',
+                  name: 'emit_gap_summary',
+                  args: {
+                    company: 'Stratus Cloud',
+                    roleTitle: 'Cloud Engineer',
+                    missingSkills: ['Docker'],
+                  },
+                },
+              ],
+              usage_metadata: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+            };
+          })();
+        }
+
+        // Verify the ToolMessage acknowledgment was appended for the second pass
+        expect(messages.length).toBeGreaterThanOrEqual(3);
+        return (async function* () {
+          yield {
+            content: 'I flagged Docker as a missing requirement—have you used it in projects?',
+            tool_calls: [
+              {
+                id: 'call_gap_1',
+                name: 'insert_gap_placeholder',
+                args: {
+                  sectionId: 'sec-skills',
+                  requiredSkill: 'Docker',
+                  promptQuestion: 'Have you used Docker in class or personal projects?',
+                },
+              },
+            ],
+            usage_metadata: { input_tokens: 150, output_tokens: 40, total_tokens: 190 },
+          };
+        })();
+      },
+    } as unknown as BaseChatModel;
+
+    const service = new LlmService(config, {
+      modelIds: ['gemini:gemini-3.5-flash-lite'],
+      modelFactory: () => summaryThenFollowupModel,
+      mockDelayMs: 0,
+    });
+
+    let gapReportMissing: string[] = [];
+    let gapSlotCount = 0;
+    const result = await service.executeStream(
+      [{ role: 'user', content: 'Analyze this job posting' }],
+      {
+        onGapReport: (report) => {
+          gapReportMissing = report.missingSkills;
+          gapSlotCount = report.gaps.length;
+        },
+      },
+      undefined,
+      {
+        resumeContext: {
+          masterResume: { sections: [] },
+          tailoredResume: { sections: [] },
+          company: 'Stratus Cloud',
+          roleTitle: 'Cloud Engineer',
+        },
+      }
+    );
+
+    expect(streamCallCount).toBe(2);
+    expect(result.content).toContain('I flagged Docker as a missing requirement');
+    expect(gapReportMissing).toEqual(['Docker']);
+    expect(gapSlotCount).toBe(1);
+    expect(result.usage?.inputTokens).toBe(250);
+    expect(result.usage?.outputTokens).toBe(60);
+
+    if (fs.existsSync(testTempDir)) {
+      fs.rmSync(testTempDir, { recursive: true, force: true });
+    }
+  });
 });

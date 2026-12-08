@@ -16,7 +16,7 @@
 import React, { useMemo, useState } from 'react';
 import { ChatService } from '../../services/ChatService';
 import { AutoPromptTrigger, useChatStream } from '../../hooks/useChatStream';
-import { ChatMessage } from '../../types/chat';
+import { ChatMessage, ProviderMetadata } from '../../types/chat';
 import { EvaluationSessionMetadata } from '../../types/evaluation';
 import {
   GapReportSummary,
@@ -55,6 +55,8 @@ interface ChatWindowProps {
   draftPrompt?: string;
   /** Updates `draftPrompt` when the user types or sends a message. */
   onDraftPromptChange?: (nextText: string) => void;
+  /** Notifies parent workspace when the active or streaming LLM provider changes. */
+  onActiveProviderChange?: (provider: ProviderMetadata | null) => void;
   /** Optional outer height style when mounted inside the split-pane workspace. */
   fullHeight?: boolean;
 }
@@ -74,6 +76,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onGapReportReceived,
   draftPrompt,
   onDraftPromptChange,
+  onActiveProviderChange,
   fullHeight = false,
 }) => {
   // Memoize the default ChatService instance so effect dependencies stay stable across renders.
@@ -117,6 +120,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     onMessagesChange,
     onSuggestionReceived,
     onGapReportReceived,
+    onActiveProviderChange,
   });
 
   /**

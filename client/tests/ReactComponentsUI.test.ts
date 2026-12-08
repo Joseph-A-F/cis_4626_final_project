@@ -15,10 +15,13 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { App } from '../src/App';
 import { ChatInput } from '../src/components/chat/ChatInput';
+import { ChatMessageItem } from '../src/components/chat/ChatMessageItem';
 import { ModelStatusPanel } from '../src/components/chat/ModelStatusPanel';
 import { ProfileAccountSelector } from '../src/components/evaluation/ProfileAccountSelector';
 import { MasterResumeView } from '../src/components/master/MasterResumeView';
+import { ResumeReviewWorkspace } from '../src/components/resume/ResumeReviewWorkspace';
 import { ResumeSuggestionDiffCard } from '../src/components/resume/ResumeSuggestionDiffCard';
 import { ApplicationTrackerTable } from '../src/components/tracker/ApplicationTrackerTable';
 import {
@@ -218,5 +221,53 @@ describe('React UI Component Unit Tests', () => {
     );
     expect(personaHtml).toContain('Eval Mode');
     expect(personaHtml).toContain('Reset Preset');
+  });
+
+  it('renders topbar active model indicator, Undo button, Wipe Session Data button, and workspace', () => {
+    const appHtml = renderToStaticMarkup(React.createElement(App));
+    expect(appHtml).toContain('Model: Resolving...');
+    expect(appHtml).toContain('Undo (0)');
+    expect(appHtml).toContain('Wipe Session Data');
+
+    const storage = new InMemoryStorage();
+    const master = new MasterResumeStore(storage).load();
+    const jobStore = new JobApplicationStore(storage);
+    const job = jobStore.createFromMaster(master, {
+      company: 'Acme',
+      roleTitle: 'Engineer',
+    });
+
+    const workspaceHtml = renderToStaticMarkup(
+      React.createElement(ResumeReviewWorkspace, {
+        application: job,
+        masterResume: master,
+        allApplications: [job],
+        onSelectApplication: () => {},
+        onCreateNewApplication: () => {},
+        onUpdateApplication: () => {},
+        onUpdateMasterResume: () => {},
+        onMarkAsApplied: () => {},
+      })
+    );
+    expect(workspaceHtml).toContain('Acme');
+
+    const emptyBubbleHtml = renderToStaticMarkup(
+      React.createElement(ChatMessageItem, {
+        message: {
+          id: 'msg-empty',
+          role: 'assistant',
+          content: '',
+          timestamp: '05:54 PM',
+          isStreaming: false,
+          provider: {
+            id: 'gemini',
+            brandName: 'Google Gemini',
+            brandColor: '#1a73e8',
+            model: 'gemini-3.5-flash-lite',
+          },
+        },
+      })
+    );
+    expect(emptyBubbleHtml).toContain('No text response returned.');
   });
 });

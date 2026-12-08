@@ -65,6 +65,14 @@ function renderAssistantContent(message: ChatMessage, theme: ProviderTheme): Rea
     );
   }
 
+  if (!message.content && !message.isStreaming) {
+    return (
+      <span style={{ color: '#6b7280', fontStyle: 'italic' }}>
+        (No text response returned.)
+      </span>
+    );
+  }
+
   return (
     <>
       {message.content}

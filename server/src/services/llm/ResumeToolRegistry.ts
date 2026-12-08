@@ -13,7 +13,7 @@
  * 3. Translates completed tool-call invocations into typed `GapReportEvent` and `ResumeEditSuggestionEvent` objects.
  */
 
-import { tool, DynamicStructuredTool } from '@langchain/core/tools';
+import { DynamicStructuredTool, tool } from '@langchain/core/tools';
 import {
   GENERAL_CHAT_SYSTEM_PROMPT,
   PromptTemplateRenderer,
@@ -32,6 +32,8 @@ import {
  * Raw tool invocation payload accumulated from LangChain streaming chunks.
  */
 export interface ParsedToolInvocation {
+  /** Optional provider tool call identifier used for `ToolMessage` correlation. */
+  id?: string;
   /** Tool function name. */
   name: string;
   /** Parsed JSON arguments object. */

@@ -15,8 +15,8 @@
  * 3. Persists every tailored resume edit, suggestion decision, and chat turn through parent store callbacks.
  */
 
-import React, { useMemo, useState } from 'react';
-import { ChatMessage } from '../../types/chat';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { ChatMessage, ProviderMetadata } from '../../types/chat';
 import { EvaluationSessionMetadata } from '../../types/evaluation';
 import { AutoPromptTrigger } from '../../hooks/useChatStream';
 import {
@@ -67,6 +67,10 @@ export interface ResumeReviewWorkspaceProps {
     detail?: string,
     metadata?: Record<string, unknown>
   ) => void;
+  /** Notifies topbar whenever the active LLM provider updates during streaming or failover. */
+  onActiveProviderChange?: (provider: ProviderMetadata | null) => void;
+  /** Captures a pre-change resume snapshot before human edits, AI edits, or model responses. */
+  onCaptureSnapshot?: (label: string, includeMaster?: boolean) => void;
 }
 
 const patchApplier = new ResumePatchApplier();
@@ -86,12 +90,15 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
   evaluationMeta,
   autoPrompt,
   onLogInteraction,
+  onActiveProviderChange,
+  onCaptureSnapshot,
 }) => {
   const [draftPrompt, setDraftPrompt] = useState<string>('');
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [lastImportedDoc, setLastImportedDoc] = useState<ResumeDocument | null>(null);
   const [previousTailoredDoc, setPreviousTailoredDoc] = useState<ResumeDocument | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const lastModelSnapshotAtRef = useRef<number>(0);
 
   const resumeContext: ResumeContextPayload = useMemo(() => {
     return {
@@ -112,17 +119,20 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
   /**
    * Displays a temporary confirmation toast in the workspace header.
    */
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setStatusToast(msg);
     setTimeout(() => {
       setStatusToast(null);
     }, 3500);
-  };
+  }, []);
 
   /**
    * Persists direct manual edits or section config changes on the tailored resume.
    */
   const handleDocumentChange = (nextDoc: ResumeDocument) => {
+    if (onCaptureSnapshot) {
+      onCaptureSnapshot('Human edit');
+    }
     onUpdateApplication((current) => {
       return {
         ...current,
@@ -135,6 +145,10 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
    * Incorporates incoming SSE `gap_report` metadata and inserts `[GAP]` slots into the tailored resume.
    */
   const handleGapReportReceived = (report: GapReportSummary) => {
+    if (onCaptureSnapshot) {
+      onCaptureSnapshot('Model gap report');
+      lastModelSnapshotAtRef.current = Date.now();
+    }
     onUpdateApplication((current) => {
       let nextDoc = current.tailoredResume;
       for (const gap of report.gaps) {
@@ -176,6 +190,11 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
    * Queues an incoming SSE `suggestion` for explicit user confirmation on the left pane.
    */
   const handleSuggestionReceived = (suggestion: ResumeEditSuggestion) => {
+    const now = Date.now();
+    if (onCaptureSnapshot && now - lastModelSnapshotAtRef.current > 1000) {
+      onCaptureSnapshot('Model suggestion');
+      lastModelSnapshotAtRef.current = now;
+    }
     onUpdateApplication((current) => {
       const alreadyQueued = current.pendingSuggestions.some((s) => s.id === suggestion.id);
       if (alreadyQueued) {
@@ -198,6 +217,9 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
     overrideText?: string
   ) => {
     const snapshotTailored = application.tailoredResume;
+    if (onCaptureSnapshot) {
+      onCaptureSnapshot(`AI edit (${suggestion.operation})`, saveToMaster);
+    }
 
     onUpdateApplication((current) => {
       const updatedTailored = patchApplier.applySuggestion(
@@ -279,6 +301,10 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
       (s) => s.status === 'pending'
     ).length;
 
+    if (pendingCountSnapshot > 0 && onCaptureSnapshot) {
+      onCaptureSnapshot(`Accept all AI edits (${pendingCountSnapshot})`);
+    }
+
     onUpdateApplication((current) => {
       let nextDoc = current.tailoredResume;
       const pending = current.pendingSuggestions.filter((s) => s.status === 'pending');
@@ -327,6 +353,9 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
    * Applies an uploaded current resume PDF directly into the left-hand resume view.
    */
   const handleImportedResumePdf = (result: ResumeImportResponse) => {
+    if (onCaptureSnapshot) {
+      onCaptureSnapshot('Import resume PDF');
+    }
     setImportError(null);
     setPreviousTailoredDoc(application.tailoredResume);
 
@@ -675,6 +704,7 @@ export const ResumeReviewWorkspace: React.FC<ResumeReviewWorkspaceProps> = ({
             onGapReportReceived={handleGapReportReceived}
             draftPrompt={draftPrompt}
             onDraftPromptChange={setDraftPrompt}
+            onActiveProviderChange={onActiveProviderChange}
             fullHeight
           />
         </div>

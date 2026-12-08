@@ -21,6 +21,7 @@ import {
   ContentBlock,
   HumanMessage,
   SystemMessage,
+  ToolMessage,
 } from '@langchain/core/messages';
 import { Runnable } from '@langchain/core/runnables';
 import { DynamicStructuredTool } from '@langchain/core/tools';
@@ -73,9 +74,19 @@ export interface StreamModelToolOptions {
  * Mutable accumulator tracking partial streamed `tool_call_chunks` and complete `tool_calls`.
  */
 interface AccumulatedToolEntry {
+  id?: string;
   name: string;
   rawArgs: string;
   parsedArgs?: Record<string, unknown>;
+}
+
+/**
+ * Aggregated result from a single streamed LLM pass before dispatching tool callbacks.
+ */
+interface SingleStreamPassResult {
+  text: string;
+  toolCalls: ParsedToolInvocation[];
+  usage: RawModelTokenUsage;
 }
 
 /**
@@ -180,29 +191,72 @@ export class LangChainStreamRunner {
     const waitTimer = this.startWaitNoticeTimer(entry, progress, onStatus);
 
     try {
-      const stream = await this.raceWithTimeoutAndAbort(
-        runnable.stream(langChainMessages, { signal: attemptController.signal }),
-        this.requestTimeoutMs,
-        attemptController.signal,
-        () => {
-          const timeoutErr = new Error(this.formatTimeoutError(entry, 'initial API response'));
-          attemptController.abort(timeoutErr);
-          return timeoutErr;
-        }
-      );
-
-      progress.hasOpenedStream = true;
-      progress.lastActivityAt = Date.now();
-
-      return await this.consumeStreamChunks(
+      const firstPass = await this.openAndConsumePass(
         entry,
-        stream,
+        runnable,
+        langChainMessages,
         attemptController,
         progress,
-        onChunk,
-        toolOptions?.onToolCalls,
-        toolOptions?.onUsage
+        onChunk
       );
+
+      let finalText = firstPass.text;
+      let combinedTools = [...firstPass.toolCalls];
+      const combinedUsage: RawModelTokenUsage = { ...firstPass.usage };
+
+      const needsSummaryFollowUp =
+        Boolean(toolOptions?.tools && toolOptions.tools.length > 0) &&
+        !firstPass.text.trim() &&
+        firstPass.toolCalls.length > 0 &&
+        firstPass.toolCalls.every((tc) => tc.name === 'emit_gap_summary');
+
+      // Some fast/lite models (e.g., gemini-3.5-flash-lite) stop after calling `emit_gap_summary`
+      // expecting a ToolMessage acknowledgment before issuing gap placeholders and chat prose.
+      if (needsSummaryFollowUp) {
+        const followUpMessages = this.buildSummaryAckMessages(langChainMessages, firstPass.toolCalls);
+        try {
+          const secondPass = await this.openAndConsumePass(
+            entry,
+            runnable,
+            followUpMessages,
+            attemptController,
+            progress,
+            onChunk
+          );
+          if (secondPass.text) {
+            finalText += secondPass.text;
+          }
+          if (secondPass.toolCalls.length > 0) {
+            combinedTools = [...combinedTools, ...secondPass.toolCalls];
+          }
+          combinedUsage.inputTokens += secondPass.usage.inputTokens;
+          combinedUsage.outputTokens += secondPass.usage.outputTokens;
+          combinedUsage.totalTokens += secondPass.usage.totalTokens;
+        } catch (followUpErr: unknown) {
+          if (attemptController.signal.aborted) {
+            throw followUpErr;
+          }
+          console.warn(
+            `[LlmService] Follow-up turn after emit_gap_summary failed on [${entry.brandName}] (${entry.model}); ` +
+              'keeping initial gap summary.',
+            followUpErr
+          );
+        }
+      }
+
+      if (toolOptions?.onToolCalls && combinedTools.length > 0) {
+        toolOptions.onToolCalls(combinedTools);
+      }
+
+      const hasUsage =
+        combinedUsage.inputTokens > 0 ||
+        combinedUsage.outputTokens > 0 ||
+        combinedUsage.totalTokens > 0;
+      if (toolOptions?.onUsage && hasUsage) {
+        toolOptions.onUsage(combinedUsage);
+      }
+
+      return finalText;
     } finally {
       if (waitTimer) {
         clearInterval(waitTimer);
@@ -211,6 +265,76 @@ export class LangChainStreamRunner {
         externalAbortSignal.removeEventListener('abort', forwardAbort);
       }
     }
+  }
+
+  /**
+   * Opens a stream pass with timeout protection and consumes all emitted text, tool calls, and usage.
+   */
+  private async openAndConsumePass(
+    entry: ModelChainEntry,
+    runnable: Runnable,
+    langChainMessages: BaseMessage[],
+    attemptController: AbortController,
+    progress: StreamProgressState,
+    onChunk: (chunk: string) => void
+  ): Promise<SingleStreamPassResult> {
+    const stream = await this.raceWithTimeoutAndAbort(
+      runnable.stream(langChainMessages, { signal: attemptController.signal }),
+      this.requestTimeoutMs,
+      attemptController.signal,
+      () => {
+        const timeoutErr = new Error(this.formatTimeoutError(entry, 'initial API response'));
+        attemptController.abort(timeoutErr);
+        return timeoutErr;
+      }
+    );
+
+    progress.hasOpenedStream = true;
+    progress.lastActivityAt = Date.now();
+
+    return this.consumeStreamChunks(
+      entry,
+      stream,
+      attemptController,
+      progress,
+      onChunk
+    );
+  }
+
+  /**
+   * Appends a tool-call AIMessage and ToolMessage acknowledgments after a summary-only turn.
+   */
+  private buildSummaryAckMessages(
+    baseMessages: BaseMessage[],
+    summaryCalls: ParsedToolInvocation[]
+  ): BaseMessage[] {
+    const normalizedCalls = summaryCalls.map((tc, idx) => {
+      let callId = `call_summary_${idx}`;
+      if (tc.id) {
+        callId = tc.id;
+      }
+      return {
+        id: callId,
+        name: tc.name,
+        args: tc.args,
+        type: 'tool_call' as const,
+      };
+    });
+
+    const aiMessage = new AIMessage({
+      content: '',
+      tool_calls: normalizedCalls,
+    });
+
+    const toolMessages = normalizedCalls.map((tc) => {
+      return new ToolMessage({
+        tool_call_id: tc.id,
+        content:
+          '{"recorded":true,"nextStep":"Now call insert_gap_placeholder for each missing requirement, call propose_resume_edit only for already-evidenced bullets, and write a concise chat summary with follow-up questions."}',
+      });
+    });
+
+    return [...baseMessages, aiMessage, ...toolMessages];
   }
 
   /**
@@ -234,10 +358,8 @@ export class LangChainStreamRunner {
     stream: AsyncIterable<unknown>,
     attemptController: AbortController,
     progress: StreamProgressState,
-    onChunk: (chunk: string) => void,
-    onToolCalls?: (invocations: ParsedToolInvocation[]) => void,
-    onUsage?: (usage: RawModelTokenUsage) => void
-  ): Promise<string> {
+    onChunk: (chunk: string) => void
+  ): Promise<SingleStreamPassResult> {
     const iterator = stream[Symbol.asyncIterator]();
     let accumulatedText = '';
     const toolMap = new Map<string, AccumulatedToolEntry>();
@@ -277,25 +399,23 @@ export class LangChainStreamRunner {
         }
       }
     } finally {
-      // Best-effort iterator cleanup if an abort or timeout exited the loop early.
+      // Best-effort non-blocking iterator cleanup so stalled upstream streams cannot hang teardown.
       if (iterator.return) {
         const closePromise = iterator.return();
-        await closePromise.catch(() => {});
+        void closePromise.catch(() => {});
       }
     }
 
-    if (onToolCalls && toolMap.size > 0) {
-      const parsedTools = this.finalizeToolInvocations(toolMap);
-      if (parsedTools.length > 0) {
-        onToolCalls(parsedTools);
-      }
+    let parsedTools: ParsedToolInvocation[] = [];
+    if (toolMap.size > 0) {
+      parsedTools = this.finalizeToolInvocations(toolMap);
     }
 
-    if (onUsage && (usageTotals.inputTokens > 0 || usageTotals.outputTokens > 0 || usageTotals.totalTokens > 0)) {
-      onUsage(usageTotals);
-    }
-
-    return accumulatedText;
+    return {
+      text: accumulatedText,
+      toolCalls: parsedTools,
+      usage: usageTotals,
+    };
   }
 
   /**
@@ -556,6 +676,9 @@ export class LangChainStreamRunner {
         }
 
         const existing = toolMap.get(key) || { name: '', rawArgs: '' };
+        if (tc.id && !existing.id) {
+          existing.id = tc.id;
+        }
         if (tc.name) {
           existing.name = tc.name;
         }
@@ -568,41 +691,44 @@ export class LangChainStreamRunner {
 
     if (Array.isArray(record.tool_calls)) {
       for (let i = 0; i < record.tool_calls.length; i++) {
-        const tc = record.tool_calls[i];
-        if (!tc.name) {
+        const tool_call = record.tool_calls[i];
+        if (!tool_call.name) {
           continue;
         }
 
         const hasNonEmptyArgs =
-          Boolean(tc.args) &&
-          typeof tc.args === 'object' &&
-          Object.keys(tc.args).length > 0;
+          Boolean(tool_call.args) &&
+          typeof tool_call.args === 'object' &&
+          Object.keys(tool_call.args).length > 0;
 
-        let key = `complete-${i}-${tc.name}`;
-        if (tc.id) {
-          const mappedKey = idToKey.get(tc.id);
+        let key = `complete-${i}-${tool_call.name}`;
+        if (tool_call.id) {
+          const mappedKey = idToKey.get(tool_call.id);
           if (mappedKey) {
             key = mappedKey;
           } else {
-            key = tc.id;
+            key = tool_call.id;
           }
         }
 
         if (!toolMap.has(key)) {
           const indexFallbackKey = `idx-${i}`;
           const indexEntry = toolMap.get(indexFallbackKey);
-          if (indexEntry && indexEntry.name === tc.name) {
+          if (indexEntry && indexEntry.name === tool_call.name) {
             key = indexFallbackKey;
-            if (tc.id) {
-              idToKey.set(tc.id, key);
+            if (tool_call.id) {
+              idToKey.set(tool_call.id, key);
             }
           }
         }
 
-        const existing = toolMap.get(key) || { name: tc.name, rawArgs: '' };
-        existing.name = tc.name;
-        if (hasNonEmptyArgs && tc.args) {
-          existing.parsedArgs = tc.args;
+        const existing = toolMap.get(key) || { name: tool_call.name, rawArgs: '' };
+        if (tool_call.id && !existing.id) {
+          existing.id = tool_call.id;
+        }
+        existing.name = tool_call.name;
+        if (hasNonEmptyArgs && tool_call.args) {
+          existing.parsedArgs = tool_call.args;
         }
         toolMap.set(key, existing);
       }
@@ -624,6 +750,7 @@ export class LangChainStreamRunner {
 
       if (entry.parsedArgs && Object.keys(entry.parsedArgs).length > 0) {
         results.push({
+          id: entry.id,
           name: entry.name,
           args: entry.parsedArgs,
         });
@@ -635,6 +762,7 @@ export class LangChainStreamRunner {
           const parsed = JSON.parse(entry.rawArgs) as Record<string, unknown>;
           if (parsed && typeof parsed === 'object') {
             results.push({
+              id: entry.id,
               name: entry.name,
               args: parsed,
             });

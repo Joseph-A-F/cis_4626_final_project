@@ -20,6 +20,7 @@ import {
   MasterResumeStore,
   TokenUsageStore,
   buildProfileStorageKeys,
+  clearAllAppLocalStorage,
   formatTimeSinceApplied,
 } from '../src/services/storage/StorageRepository';
 
@@ -161,5 +162,13 @@ describe('StorageRepository & Stores', () => {
 
     expect(userMaster.load().contact.fullName).toBe('Real User');
     expect(personaMaster.load().contact.fullName).toBe('Jordan Reyes');
+
+    storage.setItem('unrelated.key', 'keep-me');
+    const removedCount = clearAllAppLocalStorage(storage);
+    expect(removedCount).toBe(3);
+    expect(storage.getItem('cis4626.master_resume')).toBeNull();
+    expect(storage.getItem('cis4626.persona.marathon-applier.master_resume')).toBeNull();
+    expect(storage.getItem('cis4626.active_profile')).toBeNull();
+    expect(storage.getItem('unrelated.key')).toBe('keep-me');
   });
 });

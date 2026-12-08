@@ -121,6 +121,8 @@ export interface UseChatStreamOptions {
   onSuggestionReceived?: (suggestion: ResumeEditSuggestion) => void;
   /** Notifies parent workspace when a job gap report arrives over SSE. */
   onGapReportReceived?: (report: GapReportSummary) => void;
+  /** Notifies parent shell whenever the active or pending LLM provider changes. */
+  onActiveProviderChange?: (provider: ProviderMetadata | null) => void;
 }
 
 /**
@@ -201,6 +203,7 @@ export function useChatStream(
     onMessagesChange,
     onSuggestionReceived,
     onGapReportReceived,
+    onActiveProviderChange,
   } = options;
 
   const tokenUsageStore = useMemo(() => new TokenUsageStore(), []);
@@ -221,6 +224,7 @@ export function useChatStream(
   const onMessagesChangeRef = useRef(onMessagesChange);
   const onSuggestionReceivedRef = useRef(onSuggestionReceived);
   const onGapReportReceivedRef = useRef(onGapReportReceived);
+  const onActiveProviderChangeRef = useRef(onActiveProviderChange);
   const shouldPersistMessagesRef = useRef<boolean>(false);
   const triggeredAutoPromptKeyRef = useRef<string | null>(null);
 
@@ -228,7 +232,8 @@ export function useChatStream(
     onMessagesChangeRef.current = onMessagesChange;
     onSuggestionReceivedRef.current = onSuggestionReceived;
     onGapReportReceivedRef.current = onGapReportReceived;
-  }, [onMessagesChange, onSuggestionReceived, onGapReportReceived]);
+    onActiveProviderChangeRef.current = onActiveProviderChange;
+  }, [onMessagesChange, onSuggestionReceived, onGapReportReceived, onActiveProviderChange]);
 
   useEffect(() => {
     if (!isStreaming && shouldPersistMessagesRef.current) {
@@ -343,6 +348,7 @@ export function useChatStream(
     let streamClosedCleanly = false;
     let suggestionsInTurn = 0;
     let gapsInTurn = 0;
+    let latestGapReport: GapReportSummary | null = null;
 
     const markShouldPersist = () => {
       shouldPersistMessagesRef.current = true;
@@ -357,6 +363,9 @@ export function useChatStream(
           brandColor: theme.primaryColor,
           model: status.model,
         };
+        if (onActiveProviderChangeRef.current) {
+          onActiveProviderChangeRef.current(pendingProvider);
+        }
         setMessages((prev) => {
           return updateMessageById(prev, assistantPlaceholderId, (msg) => {
             return {
@@ -388,6 +397,9 @@ export function useChatStream(
       },
       onMeta: (meta) => {
         setCurrentProvider(meta);
+        if (onActiveProviderChangeRef.current) {
+          onActiveProviderChangeRef.current(meta);
+        }
         setMessages((prev) => {
           return updateMessageById(prev, assistantPlaceholderId, (msg) => {
             return { ...msg, provider: meta };
@@ -403,6 +415,7 @@ export function useChatStream(
         });
       },
       onGapReport: (report) => {
+        latestGapReport = report;
         gapsInTurn += report.gaps.length;
         if (onGapReportReceivedRef.current) {
           onGapReportReceivedRef.current(report);
@@ -439,8 +452,21 @@ export function useChatStream(
         setMessages((prev) => {
           return updateMessageById(prev, assistantPlaceholderId, (msg) => {
             let finalBody = msg.content;
-            if (!finalBody && (suggestionsInTurn > 0 || gapsInTurn > 0)) {
-              finalBody = 'I have updated your Resume Review pane with suggested edits and gaps to confirm.';
+            if (!finalBody) {
+              if (suggestionsInTurn > 0 || gapsInTurn > 0) {
+                finalBody =
+                  'I have updated your Resume Review pane with suggested edits and gaps to confirm.';
+              } else if (latestGapReport && latestGapReport.missingSkills.length > 0) {
+                const bulletLines = latestGapReport.missingSkills.map((skill) => `- ${skill}`);
+                const joinedSkills = bulletLines.join('\n');
+                finalBody =
+                  'I analyzed the job posting and identified these missing skills/requirements:\n' +
+                  `${joinedSkills}\n\n` +
+                  'Do you have experience with any of these from coursework, projects, or work?';
+              } else {
+                finalBody =
+                  '⚠️ The model completed without returning text or resume edits. Please try again or inspect the Models panel.';
+              }
             }
             return {
               ...msg,

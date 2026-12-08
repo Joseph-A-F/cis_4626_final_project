@@ -10,16 +10,10 @@ The user would be presented with a table for tracking job applications and a cha
 
 After applying on the employer's website, the user would check off the job posting as applied on the web application, and it would be added to a table of pending job applications, tracking how long it's been since the user applied and the current stage.
 
-### Techincal Requirements 
-
-- The project should be build in such a way where the front-end and back-end can run independently and be tested independently 
-- The project should be able to be deployed locally, on a server, and an electron app
-- The API should attempt one AI provider then switch to the other if they fail, untill a provider responds
-
 
 ---
 
-The folder /spec contains both the, at the moment, developing specifications for the project, and the report. 
+The folder /spec contains both the, at the moment, developing specifications for the project, and the report draft. 
 
 
 

@@ -3,7 +3,11 @@
 
 ### Problem Statement 
 
-- 
+- Recruiters are using more automated filters to focus human effort onto a number of applicants that they can manage. 
+- Tailoring resumes to job posting are increasingly seen as required to have luck in getting hired or at least seen. 
+- Ai could, and has already been utilized for this tailoring, but there isn't software that provides a more interactive experience for tailoring resumes, that keeps humans in the loop.     
+- This project was developed to provide that experience. 
+
 
 ---
 

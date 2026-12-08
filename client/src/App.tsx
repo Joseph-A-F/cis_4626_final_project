@@ -14,15 +14,23 @@
  * 3. Routes between `ResumeReviewWorkspace`, `MasterResumeView`, and `ApplicationTrackerTable`.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChatService } from './services/ChatService';
 import { EvaluationService } from './services/EvaluationService';
 import { HealthService, HealthStatus } from './services/HealthService';
+import {
+  ResumeEditSnapshot,
+  ResumeSnapshotManager,
+} from './services/resume/ResumeSnapshotManager';
 import {
   ActiveProfileStore,
   JobApplicationStore,
   MasterResumeStore,
   buildProfileStorageKeys,
+  clearAllAppLocalStorage,
 } from './services/storage/StorageRepository';
+import { getProviderTheme } from './theme/providerThemes';
+import { ProviderMetadata } from './types/chat';
 import { AutoPromptTrigger } from './hooks/useChatStream';
 import {
   EvaluationPersonaPreset,
@@ -33,6 +41,7 @@ import {
   JobApplicationRecord,
   ResumeDocument,
 } from './types/resume';
+import { ProviderBadge } from './components/chat/ProviderBadge';
 import { ProfileAccountSelector } from './components/evaluation/ProfileAccountSelector';
 import { ResumeReviewWorkspace } from './components/resume/ResumeReviewWorkspace';
 import { MasterResumeView } from './components/master/MasterResumeView';
@@ -42,6 +51,36 @@ type WorkspaceTab = 'review' | 'master' | 'tracker';
 
 const healthService = new HealthService();
 const evaluationService = new EvaluationService();
+const topbarChatService = new ChatService();
+const snapshotManager = new ResumeSnapshotManager();
+
+/**
+ * Computes styling for the topbar Undo button without inline ternaries.
+ */
+function getTopbarUndoButtonStyle(hasSnapshots: boolean): React.CSSProperties {
+  let backgroundColor = '#f8fafc';
+  let borderColor = '#cbd5e1';
+  let color = '#94a3b8';
+  let cursor = 'not-allowed';
+
+  if (hasSnapshots) {
+    backgroundColor = '#fffbeb';
+    borderColor = '#f59e0b';
+    color = '#92400e';
+    cursor = 'pointer';
+  }
+
+  return {
+    fontSize: '0.75rem',
+    padding: '4px 10px',
+    borderRadius: '6px',
+    border: `1px solid ${borderColor}`,
+    backgroundColor,
+    color,
+    fontWeight: 600,
+    cursor,
+  };
+}
 
 /**
  * Resolves or generates a stable per-tab session ID stored in `sessionStorage`.
@@ -162,6 +201,21 @@ export function App() {
   const [healthError, setHealthError] = useState<string | null>(null);
   const [healthLoading, setHealthLoading] = useState<boolean>(true);
   const [showHealthDrawer, setShowHealthDrawer] = useState<boolean>(false);
+  const [topbarProvider, setTopbarProvider] = useState<ProviderMetadata | null>(null);
+  const [workspaceResetEpoch, setWorkspaceResetEpoch] = useState<number>(0);
+  const [wipeNotice, setWipeNotice] = useState<string | null>(null);
+  const [snapshotsByProfile, setSnapshotsByProfile] = useState<
+    Record<string, ResumeEditSnapshot[]>
+  >({});
+
+  const masterResumeRef = useRef<ResumeDocument>(masterResume);
+  const applicationsRef = useRef<JobApplicationRecord[]>(applications);
+  useEffect(() => {
+    masterResumeRef.current = masterResume;
+  }, [masterResume]);
+  useEffect(() => {
+    applicationsRef.current = applications;
+  }, [applications]);
 
   /**
    * Manually triggers a backend health ping when the user clicks "Ping Backend Again".
@@ -227,6 +281,43 @@ export function App() {
     }
 
     void loadPersonas();
+    return () => {
+      isCancelled = true;
+    };
+  }, []);
+
+  // Load the primary configured LLM provider on mount so the topbar always shows the active model.
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function loadInitialActiveModel() {
+      try {
+        const models = await topbarChatService.getAvailableModels();
+        if (isCancelled) {
+          return;
+        }
+        const firstReady = models.find((m) => m.configured);
+        if (firstReady) {
+          const providerId = firstReady.providerId || 'mock';
+          const theme = getProviderTheme(providerId);
+          setTopbarProvider((existing) => {
+            if (existing) {
+              return existing;
+            }
+            return {
+              id: providerId,
+              brandName: firstReady.brandName || theme.brandName,
+              brandColor: theme.primaryColor,
+              model: firstReady.model || firstReady.rawId,
+            };
+          });
+        }
+      } catch {
+        // Ignore model diagnostic fetch errors when backend is offline.
+      }
+    }
+
+    void loadInitialActiveModel();
     return () => {
       isCancelled = true;
     };
@@ -405,16 +496,99 @@ export function App() {
   /**
    * Persists Master Resume updates into `localStorage`.
    */
-  const handleUpdateMasterResume = (nextMaster: ResumeDocument) => {
-    const saved = masterStore.save(nextMaster);
-    setMasterResume(saved);
+  const handleUpdateMasterResume = useCallback(
+    (nextMaster: ResumeDocument) => {
+      const saved = masterStore.save(nextMaster);
+      masterResumeRef.current = saved;
+      setMasterResume(saved);
+    },
+    [masterStore]
+  );
+
+  /**
+   * Captures a resume snapshot before an AI edit, human edit, or model response.
+   */
+  const captureResumeSnapshot = useCallback(
+    (
+      label: string,
+      options: {
+        targetScope?: 'application' | 'master';
+        applicationId?: string;
+        includeMaster?: boolean;
+      } = {}
+    ) => {
+      let scope: 'application' | 'master' = 'application';
+      if (options.targetScope === 'master') {
+        scope = 'master';
+      }
+
+      if (scope === 'master') {
+        const masterSnap = snapshotManager.createSnapshot(
+          label,
+          masterResumeRef.current,
+          [],
+          masterResumeRef.current,
+          { targetScope: 'master' }
+        );
+        setSnapshotsByProfile((prev) => {
+          const existing = prev[activeProfileId] || [];
+          return {
+            ...prev,
+            [activeProfileId]: snapshotManager.pushSnapshot(existing, masterSnap),
+          };
+        });
+        return;
+      }
+
+      const currentApps = applicationsRef.current;
+      let targetAppId = activeApplicationId;
+      if (options.applicationId) {
+        targetAppId = options.applicationId;
+      }
+      const targetApp =
+        currentApps.find((item) => item.id === targetAppId) || currentApps[0];
+      if (!targetApp) {
+        return;
+      }
+
+      let masterToCapture: ResumeDocument | undefined;
+      if (options.includeMaster) {
+        masterToCapture = masterResumeRef.current;
+      }
+
+      const appSnap = snapshotManager.createSnapshot(
+        label,
+        targetApp.tailoredResume,
+        targetApp.pendingSuggestions,
+        masterToCapture,
+        { targetScope: 'application', applicationId: targetApp.id }
+      );
+      setSnapshotsByProfile((prev) => {
+        const existing = prev[activeProfileId] || [];
+        return {
+          ...prev,
+          [activeProfileId]: snapshotManager.pushSnapshot(existing, appSnap),
+        };
+      });
+    },
+    [activeProfileId, activeApplicationId]
+  );
+
+  /**
+   * Captures a snapshot before Master Resume edits initiated in `MasterResumeView`.
+   */
+  const handleMasterViewChange = (nextMaster: ResumeDocument) => {
+    captureResumeSnapshot('Human edit (Master Resume)', { targetScope: 'master' });
+    handleUpdateMasterResume(nextMaster);
   };
 
   /**
    * Resets Master Resume back to the default configurable starter template.
    */
   const handleResetMasterDefault = () => {
+    captureResumeSnapshot('Reset Master Resume', { targetScope: 'master' });
     const reset = masterStore.resetToDefault();
+    masterResumeRef.current = reset;
     setMasterResume(reset);
   };
 
@@ -454,19 +628,109 @@ export function App() {
 
         const saved = jobStore.upsert(nextRecord);
         const existsInState = prev.some((item) => item.id === saved.id);
+        let nextList: JobApplicationRecord[];
         if (!existsInState) {
-          return [saved, ...prev];
+          nextList = [saved, ...prev];
+        } else {
+          nextList = prev.map((item) => {
+            if (item.id === saved.id) {
+              return saved;
+            }
+            return item;
+          });
         }
-        return prev.map((item) => {
-          if (item.id === saved.id) {
-            return saved;
-          }
-          return item;
-        });
+        applicationsRef.current = nextList;
+        return nextList;
       });
     },
     [jobStore]
   );
+
+  const currentSnapshots = useMemo(() => {
+    const list = snapshotsByProfile[activeProfileId];
+    if (list) {
+      return list;
+    }
+    return [];
+  }, [snapshotsByProfile, activeProfileId]);
+
+  /**
+   * Walks back the latest resume snapshot (AI edit, human edit, or model response).
+   */
+  const handleUndoResumeChange = useCallback(() => {
+    const existingStack = snapshotsByProfile[activeProfileId] || [];
+    const { popped, remaining } = snapshotManager.popSnapshot(existingStack);
+    if (!popped) {
+      return;
+    }
+
+    setSnapshotsByProfile((prev) => {
+      return {
+        ...prev,
+        [activeProfileId]: remaining,
+      };
+    });
+
+    if (popped.targetScope === 'master' && popped.masterResume) {
+      handleUpdateMasterResume(popped.masterResume);
+      setActiveTab('master');
+    } else {
+      let restoreAppId = activeApplicationId;
+      if (popped.applicationId) {
+        restoreAppId = popped.applicationId;
+      }
+      handleUpdateApplication(restoreAppId, (current) => {
+        return {
+          ...current,
+          tailoredResume: popped.tailoredResume,
+          pendingSuggestions: popped.pendingSuggestions,
+        };
+      });
+      if (popped.masterResume) {
+        handleUpdateMasterResume(popped.masterResume);
+      }
+      setActiveApplicationId(restoreAppId);
+      setActiveTab('review');
+    }
+
+    setWipeNotice(`Undid: ${popped.label}`);
+    setTimeout(() => {
+      setWipeNotice(null);
+    }, 3500);
+    logUiInteraction('resume_snapshot_undone', popped.id, popped.label);
+  }, [
+    snapshotsByProfile,
+    activeProfileId,
+    activeApplicationId,
+    handleUpdateApplication,
+    handleUpdateMasterResume,
+    logUiInteraction,
+  ]);
+
+  // Global Ctrl+Z / Cmd+Z shortcut walking back resume snapshots outside active text inputs.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const targetObj = event.target as { tagName?: string; isContentEditable?: boolean } | null;
+      const shouldUndo = snapshotManager.isUndoShortcut({
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        key: event.key,
+        target: targetObj,
+      });
+
+      if (shouldUndo && currentSnapshots.length > 0) {
+        event.preventDefault();
+        handleUndoResumeChange();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [currentSnapshots.length, handleUndoResumeChange]);
 
   /**
    * Marks a job application as `'applied'` and navigates to the tracker table.
@@ -501,6 +765,56 @@ export function App() {
     if (activeApplicationId === id) {
       setActiveApplicationId(remaining[0].id);
     }
+  };
+
+  /**
+   * Wipes all persisted localStorage session data (user resume, apps, persona caches, token counters)
+   * and re-initializes the workspace from a clean starter template.
+   */
+  const handleWipeSessionData = () => {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      const confirmed = window.confirm(
+        'Wipe all locally stored resumes, job applications, persona drafts, and token counters?'
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+
+    const removedKeys = clearAllAppLocalStorage();
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.removeItem('cis4626.eval_session_id');
+      }
+    } catch {
+      // Ignore restricted sessionStorage access.
+    }
+
+    setActiveProfileId('user');
+    const userKeys = buildProfileStorageKeys('user');
+    const freshMasterStore = new MasterResumeStore(undefined, userKeys.masterKey);
+    const freshJobStore = new JobApplicationStore(undefined, undefined, userKeys.jobsKey);
+
+    const freshMaster = freshMasterStore.resetToDefault();
+    const freshDraft = freshJobStore.createFromMaster(freshMaster, {
+      company: 'Target Company',
+      roleTitle: 'New Job Application',
+      sourceLabel: 'Starter Workspace',
+    });
+
+    setMasterResume(freshMaster);
+    setApplications([freshDraft]);
+    setActiveApplicationId(freshDraft.id);
+    setAutoPrompt(undefined);
+    setActiveTab('review');
+    setSnapshotsByProfile({});
+    setWorkspaceResetEpoch((prev) => prev + 1);
+    setWipeNotice(`Cleared ${removedKeys} local storage session item(s).`);
+    setTimeout(() => {
+      setWipeNotice(null);
+    }, 4000);
+
+    logUiInteraction('wiped_local_storage', 'user', `Removed ${removedKeys} keys`);
   };
 
   const activeApplication =
@@ -595,6 +909,19 @@ export function App() {
         </nav>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {topbarProvider && (
+            <ProviderBadge
+              providerId={topbarProvider.id}
+              brandName={topbarProvider.brandName}
+              model={topbarProvider.model}
+            />
+          )}
+          {!topbarProvider && (
+            <span className="badge badge-loading" title="Checking configured LLM priority chain">
+              Model: Resolving...
+            </span>
+          )}
+
           <ProfileAccountSelector
             activeProfileId={activeProfileId}
             personas={personas}
@@ -616,8 +943,52 @@ export function App() {
           >
             {renderCompactHealthBadge()}
           </button>
+
+          <button
+            type="button"
+            onClick={handleUndoResumeChange}
+            disabled={currentSnapshots.length === 0}
+            title="Undo last resume change (AI edit, human edit, or model response) — Ctrl+Z"
+            style={getTopbarUndoButtonStyle(currentSnapshots.length > 0)}
+          >
+            ↩ Undo ({currentSnapshots.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={handleWipeSessionData}
+            title="Wipe all user session data and persona caches from browser localStorage"
+            style={{
+              fontSize: '0.75rem',
+              padding: '4px 9px',
+              borderRadius: '6px',
+              border: '1px solid #fecaca',
+              backgroundColor: '#fef2f2',
+              color: '#b91c1c',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            🗑️ Wipe Session Data
+          </button>
         </div>
       </header>
+
+      {wipeNotice && (
+        <div
+          className="card no-print"
+          style={{
+            padding: '0.6rem 1rem',
+            backgroundColor: '#ecfdf5',
+            border: '1px solid #a7f3d0',
+            color: '#065f46',
+            fontSize: '0.84rem',
+            fontWeight: 500,
+          }}
+        >
+          ✓ {wipeNotice}
+        </div>
+      )}
 
       {/* Collapsible System Status Drawer */}
       {showHealthDrawer && (
@@ -680,6 +1051,7 @@ export function App() {
       {/* Active Workspace Tab */}
       {activeTab === 'review' && activeApplication && (
         <ResumeReviewWorkspace
+          key={`workspace-${workspaceResetEpoch}-${activeApplication.id}`}
           application={activeApplication}
           masterResume={masterResume}
           allApplications={applications}
@@ -693,13 +1065,21 @@ export function App() {
           evaluationMeta={evaluationMeta}
           autoPrompt={autoPrompt}
           onLogInteraction={logUiInteraction}
+          onActiveProviderChange={setTopbarProvider}
+          onCaptureSnapshot={(label, includeMaster) => {
+            captureResumeSnapshot(label, {
+              targetScope: 'application',
+              applicationId: activeApplication.id,
+              includeMaster,
+            });
+          }}
         />
       )}
 
       {activeTab === 'master' && (
         <MasterResumeView
           masterResume={masterResume}
-          onChangeMasterResume={handleUpdateMasterResume}
+          onChangeMasterResume={handleMasterViewChange}
           onResetDefault={handleResetMasterDefault}
           onStartJobApplication={handleCreateNewApplication}
         />

@@ -30,6 +30,10 @@ export interface StorageLike {
   setItem(key: string, value: string): void;
   /** Removes any stored entry for `key`. */
   removeItem(key: string): void;
+  /** Optional number of entries stored (supported by `localStorage` and `InMemoryStorage`). */
+  readonly length?: number;
+  /** Optional key lookup by index (supported by `localStorage` and `InMemoryStorage`). */
+  key?(index: number): string | null;
 }
 
 /**
@@ -69,6 +73,24 @@ export class InMemoryStorage implements StorageLike {
    */
   public removeItem(key: string): void {
     this.store.delete(key);
+  }
+
+  /**
+   * Returns the number of keys currently stored in memory.
+   */
+  public get length(): number {
+    return this.store.size;
+  }
+
+  /**
+   * Returns the key name at `index`, or `null` if out of bounds.
+   */
+  public key(index: number): string | null {
+    const keys = Array.from(this.store.keys());
+    if (index < 0 || index >= keys.length) {
+      return null;
+    }
+    return keys[index];
   }
 }
 
@@ -764,4 +786,39 @@ export class ActiveProfileStore {
     this.repository.save({ activeProfileId: resolved });
     return resolved;
   }
+}
+
+const KNOWN_APP_STORAGE_KEYS = [
+  'cis4626.master_resume',
+  'cis4626.job_applications',
+  'cis4626.token_usage',
+  'cis4626.active_profile',
+];
+
+/**
+ * Removes all `cis4626.*` session keys (user data, persona caches, and token counters) from `localStorage`.
+ */
+export function clearAllAppLocalStorage(
+  storage: StorageLike = resolveDefaultStorage()
+): number {
+  const keysToRemove = new Set<string>(KNOWN_APP_STORAGE_KEYS);
+
+  if (typeof storage.length === 'number' && typeof storage.key === 'function') {
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (k && k.startsWith('cis4626.')) {
+        keysToRemove.add(k);
+      }
+    }
+  }
+
+  let removedCount = 0;
+  for (const keyName of keysToRemove) {
+    if (storage.getItem(keyName) !== null) {
+      removedCount += 1;
+    }
+    storage.removeItem(keyName);
+  }
+
+  return removedCount;
 }
